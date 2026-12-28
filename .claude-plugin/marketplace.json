@@ -1,0 +1,12 @@
+{
+  "name": "music-notation-mcp",
+  "description": "Claude Code setup for working on music-notation-mcp.",
+  "owner": { "name": "tychofreeman" },
+  "plugins": [
+    {
+      "name": "gorefactor-guards",
+      "source": "./tools/gorefactor",
+      "description": "Makes Claude's cloud threads work on music-notation-mcp's Go code through go-refactor-mcp. Does nothing in other projects."
+    }
+  ]
+}
