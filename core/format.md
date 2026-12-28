@@ -117,6 +117,31 @@ diminished 5. To change figures while the note lasts, put `-` between them:
 
 Not supported yet: tuplets inside tuplets, and grace notes after a note.
 
+## Editing an existing score
+
+`read_score` (`musetool read`) gives measures of a part in the notation above,
+and `edit_score` (`musetool edit`) replaces them:
+
+```json
+{"part": "Sax", "first_measure": 5, "measures": ["C3:q E3:q D3:q G3:q", null, "D3:w"]}
+```
+
+- Notes are at sounding pitch, also for a saxophone or clarinet. Reading and
+  editing both say how the printed pitch differs.
+- `null` leaves a measure as it is. Reading gives `null`, and the reason under
+  `not_shown`, for a measure that this notation can't write.
+- A measure's new text replaces everything the notation can express, including
+  dynamics and lyrics, so keep what should stay. What it can't express, such as
+  chord symbols and rehearsal marks, stays where it was. Something attached to a
+  note, such as a tremolo, goes only if that note goes.
+- A tie, slur or hairpin can run into measures outside the edit only if those
+  fit. If they don't, edit both measures together.
+- For a piano, add `"staff": 1` or `2`.
+
+Not supported yet: adding or removing measures, tablature and its linked staff,
+parts that change instrument midway, and scores with separate parts (File >
+Parts).
+
 ## Example
 
 ```json

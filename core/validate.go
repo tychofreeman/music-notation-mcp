@@ -442,6 +442,11 @@ func readStaff(s *Staff, measures []Measure, drums bool, found *problems) {
 	states := map[int]*voiceState{} // by voice number
 	for i, raw := range s.raw {
 		number, where := i+1, fmt.Sprintf("%s, measure %d", s.where, i+1)
+		if _, skip := raw.(unreadable); skip {
+			s.Measures = append(s.Measures, [][]Event{{{WholeMeasure: true}}})
+			clear(states)
+			continue
+		}
 		var voices [][]Event
 		if text, ok := raw.(string); ok {
 			var wrong []string

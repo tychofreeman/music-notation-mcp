@@ -1,5 +1,6 @@
-// Package core turns a JSON score description into a MuseScore file. The
-// command line and the MCP server are thin layers over it.
+// Package core turns a JSON score description into a MuseScore file, and edits
+// the notes of existing ones. The command line and the MCP server are thin
+// layers over it.
 package core
 
 import _ "embed"
