@@ -1,0 +1,67 @@
+{
+  "title": "Evening Study",
+  "composer": "musetool example",
+  "key": "G major",
+  "time": "3/4",
+  "tempo": 84,
+  "tempo_text": "Andante",
+  "pickup": 1,
+  "changes": [
+    {"measure": 6, "rehearsal": "A", "key": "E minor"},
+    {"measure": 9, "tempo": 66, "tempo_text": "Slower"}
+  ],
+  "parts": [
+    {
+      "name": "Cello",
+      "instrument": "Violoncello",
+      "clef": "bass",
+      "measures": [
+        "D3:q{up,p}",
+        "(G3:q.{down} A3:e B3:q)",
+        "(D4:h{up} B3:q)",
+        "(C4:e{down,mf} B3:e A3:e G3:e) F#3:q{stacc}",
+        "G3:h.{ten}",
+        "(E3:e/3{down,mp} G3:e/3 B3:e/3) E4:h{up,acc}",
+        "D#4:q{f} (C4:s B3:s A3:s G3:s) F#3:q",
+        "E3:h.~",
+        "E3:h r:q",
+        "[E2 B2]:h.{down,p,ferm}"
+      ]
+    },
+    {
+      "name": "Piano",
+      "staves": [
+        {
+          "clef": "treble",
+          "measures": [
+            "R",
+            "r:q{p} [B4 D5]:q [B4 D5]:q",
+            "r:q [B4 G5]:q [B4 G5]:q",
+            "r:q [A4 E5]:q [A4 D5]:q",
+            "r:q [B4 D5]:q [B4 D5]:q",
+            "r:q [G4 B4]:q [G4 B4]:q",
+            "r:q [A4 D#5]:q [A4 D#5]:q",
+            "r:q [G4 B4]:q [G4 B4]:q",
+            "R",
+            "[G4 B4 E5]:h.{pp,ferm}"
+          ]
+        },
+        {
+          "clef": "bass",
+          "measures": [
+            "R",
+            "G2:h.",
+            "G2:h.",
+            "C3:h D3:q",
+            "G2:h.",
+            "E2:h.",
+            "B2:h.",
+            "E2:h.~",
+            "E2:h.",
+            "[E2 B2]:h.{ferm}"
+          ]
+        }
+      ]
+    }
+  ]
+}
