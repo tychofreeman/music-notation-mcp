@@ -1,0 +1,551 @@
+package core
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+var (
+	// How loudly MuseScore plays each dynamic, as a percentage of forte.
+	loudness = map[string]int{
+		"ppp": 19, "pp": 31, "p": 44, "mp": 57, "mf": 69, "f": 88, "ff": 107, "fff": 114,
+		"sf": 107, "sfz": 88, "fp": 95,
+	}
+	accidentalNames = map[int]string{
+		-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp",
+	}
+	barlineStyles   = map[string]string{"double": "light-light", "final": "light-heavy"}
+	articulationXML = []struct{ marking, group, element string }{
+		{"stacc", "articulations", "staccato"},
+		{"ten", "articulations", "tenuto"},
+		{"acc", "articulations", "accent"},
+		{"marc", "articulations", "strong-accent"},
+		{"up", "technical", "up-bow"},
+		{"down", "technical", "down-bow"},
+	}
+	clefXML = map[string]struct {
+		sign         string
+		line, octave int
+	}{
+		"treble": {"G", 2, 0}, "bass": {"F", 4, 0}, "alto": {"C", 3, 0},
+		"tenor": {"C", 4, 0}, "treble8vb": {"G", 2, -1},
+	}
+)
+
+// MusicXML writes the score in the format MuseScore imports. Stems and beams
+// are left out, so that MuseScore lays them out itself.
+func (s *Score) MusicXML() []byte {
+	w := &xmlWriter{}
+	w.buf.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+`)
+	w.open("score-partwise", "version", "4.0")
+	w.open("work")
+	w.leaf("work-title", s.Title)
+	w.close()
+	w.leaf("movement-title", s.Title)
+	w.open("identification")
+	w.leaf("creator", s.Composer, "type", "composer")
+	w.open("encoding")
+	w.leaf("software", "musetool")
+	w.close()
+	w.close()
+
+	w.open("part-list")
+	for i, p := range s.Parts {
+		writePartInfo(w, i, p)
+	}
+	w.close()
+	for i, p := range s.Parts {
+		pw := &partWriter{xmlWriter: w, score: s, part: p, first: i == 0}
+		for _, staff := range p.Staves {
+			pw.staves = append(pw.staves, planStaff(staff, s.Measures, p.Instrument.Transpose))
+		}
+		w.open("part", "id", partID(i))
+		for m := range s.Measures {
+			pw.measure(m)
+		}
+		w.close()
+	}
+	w.close()
+	return w.buf.Bytes()
+}
+
+func partID(i int) string { return fmt.Sprintf("P%d", i+1) }
+
+func writePartInfo(w *xmlWriter, i int, p Part) {
+	in := p.Instrument
+	id := partID(i)
+	w.open("score-part", "id", id)
+	w.leaf("part-name", p.Name)
+	if in.Abbreviation != "" {
+		w.leaf("part-abbreviation", in.Abbreviation)
+	}
+	w.open("score-instrument", "id", id+"-I1")
+	w.leaf("instrument-name", in.Name)
+	w.close()
+	if in.Program > 0 || in.Drum {
+		channel := i%15 + 1 // MIDI has 16, and keeps channel 10 for drums
+		if channel >= 10 {
+			channel++
+		}
+		if in.Drum {
+			channel = 10
+		}
+		w.open("midi-instrument", "id", id+"-I1")
+		w.number("midi-channel", channel)
+		if in.Program > 0 {
+			w.number("midi-program", in.Program)
+		}
+		if in.DrumPitch > 0 {
+			w.number("midi-unpitched", in.DrumPitch)
+		}
+		w.close()
+	}
+	w.close()
+}
+
+// partWriter writes one part, measure by measure.
+type partWriter struct {
+	*xmlWriter
+	score  *Score
+	part   Part
+	first  bool                 // the top part carries tempos, rehearsal marks and endings
+	staves [][][][]*plannedNote // [staff][measure][voice][note]
+
+	slurs, hairpins spanNumbers
+}
+
+func (w *partWriter) measure(m int) {
+	info := &w.score.Measures[m]
+	number := m + 1
+	if w.score.HasPickup {
+		number = m
+	}
+	w.open("measure", "number", strconv.Itoa(number))
+	w.leftBarline(m)
+	w.attributes(m)
+	if w.first {
+		w.tempo(info)
+		if info.Rehearsal != "" {
+			w.direction(1, func() { w.leaf("rehearsal", info.Rehearsal) })
+		}
+	}
+	started := false
+	for s, staff := range w.staves {
+		for v, notes := range staff[m] {
+			if started {
+				w.open("backup")
+				w.number("duration", int(info.Length))
+				w.close()
+			}
+			started = true
+			for i, n := range notes {
+				w.note(n, s+1, v+1, m > 0 && i == 0)
+			}
+		}
+		// By convention a clef change at a barline is printed before it.
+		if m+1 < len(staff) {
+			if clef := staff[m+1][0][0].Clef; clef != "" {
+				w.open("attributes")
+				w.clef(clef, s+1)
+				w.close()
+			}
+		}
+	}
+	w.rightBarline(m)
+	w.close()
+}
+
+func (w *partWriter) leftBarline(m int) {
+	var ending *Ending
+	for i, e := range w.score.Endings {
+		if w.first && e.First == m+1 {
+			ending = &w.score.Endings[i]
+		}
+	}
+	repeat := w.score.Measures[m].RepeatStart
+	if ending == nil && !repeat {
+		return
+	}
+	w.open("barline", "location", "left")
+	if ending != nil {
+		w.leaf("ending", "", "number", ending.label(), "type", "start")
+	}
+	if repeat {
+		w.leaf("repeat", "", "direction", "forward")
+	}
+	w.close()
+}
+
+func (w *partWriter) rightBarline(m int) {
+	info := w.score.Measures[m]
+	repeat := info.RepeatEnd
+	var ending *Ending
+	for i, e := range w.score.Endings {
+		if e.Last != m+1 {
+			continue
+		}
+		repeat = repeat || e.Repeat
+		if w.first {
+			ending = &w.score.Endings[i]
+		}
+	}
+	style := barlineStyles[info.Barline]
+	if style == "" && m == len(w.score.Measures)-1 {
+		style = barlineStyles["final"]
+	}
+	if repeat {
+		style = "" // the repeat sign brings its own
+	}
+	if style == "" && !repeat && ending == nil {
+		return
+	}
+	w.open("barline", "location", "right")
+	if style != "" {
+		w.leaf("bar-style", style)
+	}
+	if ending != nil {
+		w.leaf("ending", "", "number", ending.label(), "type", "stop")
+	}
+	if repeat {
+		w.leaf("repeat", "", "direction", "backward")
+	}
+	w.close()
+}
+
+func (e Ending) label() string {
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(e.Numbers), " ", ","), "[]")
+}
+
+func (w *partWriter) attributes(m int) {
+	info := w.score.Measures[m]
+	if m > 0 && info.Key == nil && info.Time == nil {
+		return
+	}
+	transpose := w.part.Instrument.Transpose
+	w.open("attributes")
+	if m == 0 {
+		w.number("divisions", int(Quarter))
+	}
+	if info.Key != nil {
+		w.open("key")
+		w.number("fifths", writtenKey(info.Key.Fifths, transpose))
+		w.leaf("mode", info.Key.Mode)
+		w.close()
+	}
+	if info.Time != nil {
+		w.open("time")
+		w.number("beats", info.Time.Beats)
+		w.number("beat-type", info.Time.BeatType)
+		w.close()
+	}
+	if m == 0 {
+		if len(w.staves) > 1 {
+			w.number("staves", len(w.staves))
+		}
+		for i, s := range w.part.Staves {
+			if s.Clef != "" {
+				w.clef(s.Clef, i+1)
+			}
+		}
+		if transpose != (Interval{}) {
+			octaves := transpose[1] / 12
+			w.open("transpose")
+			w.number("diatonic", transpose[0]-7*octaves)
+			w.number("chromatic", transpose[1]-12*octaves)
+			if octaves != 0 {
+				w.number("octave-change", octaves)
+			}
+			w.close()
+		}
+	}
+	w.close()
+}
+
+func (w *partWriter) clef(name string, staff int) {
+	c := clefXML[name]
+	if len(w.staves) > 1 {
+		w.open("clef", "number", strconv.Itoa(staff))
+	} else {
+		w.open("clef")
+	}
+	w.leaf("sign", c.sign)
+	w.number("line", c.line)
+	if c.octave != 0 {
+		w.number("clef-octave-change", c.octave)
+	}
+	w.close()
+}
+
+func (w *partWriter) tempo(info *Measure) {
+	if info.Tempo > 0 {
+		bpm := strconv.FormatFloat(info.Tempo, 'f', -1, 64)
+		w.direction(1, func() {
+			w.open("metronome")
+			w.leaf("beat-unit", "quarter")
+			w.leaf("per-minute", bpm)
+			w.close()
+		}, "tempo", bpm)
+	}
+	if info.TempoText != "" {
+		w.direction(1, func() { w.leaf("words", info.TempoText, "font-weight", "bold") })
+	}
+}
+
+// direction writes a mark that sits between notes. Sound attributes say how
+// the mark changes playback.
+func (w *partWriter) direction(staff int, mark func(), sound ...string) {
+	w.open("direction")
+	w.open("direction-type")
+	mark()
+	w.close()
+	w.staff(staff)
+	if sound != nil {
+		w.leaf("sound", "", sound...)
+	}
+	w.close()
+}
+
+func (w *partWriter) staff(number int) {
+	if len(w.staves) > 1 {
+		w.number("staff", number)
+	}
+}
+
+// note writes a note, chord or rest with the marks around it. An opening clef
+// change was already written before the barline.
+func (w *partWriter) note(n *plannedNote, staff, voice int, clefWritten bool) {
+	who := [2]int{staff, voice}
+	if n.Clef != "" && !clefWritten {
+		w.open("attributes")
+		w.clef(n.Clef, staff)
+		w.close()
+	}
+	if n.Dynamic != "" {
+		w.direction(staff, func() {
+			w.open("dynamics")
+			w.leaf(n.Dynamic, "")
+			w.close()
+		}, "dynamics", strconv.Itoa(loudness[n.Dynamic]))
+	}
+	if n.Text != "" {
+		w.open("direction", "placement", "above")
+		w.open("direction-type")
+		w.leaf("words", n.Text)
+		w.close()
+		w.staff(staff)
+		w.close()
+	}
+	if n.Hairpin != "" {
+		kind := map[string]string{"<": "crescendo", ">": "diminuendo"}[n.Hairpin]
+		number := w.hairpins.start(who)
+		w.direction(staff, func() { w.leaf("wedge", "", "type", kind, "number", number) })
+	}
+
+	if n.isRest() {
+		w.noteElement(n, nil, 0, who)
+	}
+	for i := range n.written {
+		w.noteElement(n, &n.written[i], i, who)
+	}
+
+	if n.hairpinStops {
+		number := w.hairpins.stop(who)
+		w.direction(staff, func() { w.leaf("wedge", "", "type", "stop", "number", number) })
+	}
+}
+
+// noteElement writes a rest, or one note of a chord. MusicXML fixes the order
+// of everything in it.
+func (w *partWriter) noteElement(n *plannedNote, p *plannedPitch, index int, who [2]int) {
+	w.open("note")
+	if n.Grace != "" {
+		slash := "no"
+		if n.Grace == "grace" {
+			slash = "yes"
+		}
+		w.leaf("grace", "", "slash", slash)
+	}
+	if index > 0 {
+		w.leaf("chord", "")
+	}
+	switch {
+	case n.WholeMeasure:
+		w.leaf("rest", "", "measure", "yes")
+	case p == nil:
+		w.leaf("rest", "")
+	default:
+		w.open("pitch")
+		w.leaf("step", string("CDEFGAB"[p.Step]))
+		if p.Alter != 0 {
+			w.number("alter", p.Alter)
+		}
+		w.number("octave", p.Octave)
+		w.close()
+	}
+	if n.Grace == "" {
+		w.number("duration", int(n.length))
+	}
+	if p != nil && p.tieStops {
+		w.leaf("tie", "", "type", "stop")
+	}
+	if p != nil && p.tieStart {
+		w.leaf("tie", "", "type", "start")
+	}
+	// Each staff has its own block of voices, as in MuseScore.
+	w.number("voice", (who[0]-1)*maxVoices+who[1])
+	if !n.WholeMeasure {
+		w.leaf("type", n.NoteType)
+	}
+	for range n.Dots {
+		w.leaf("dot", "")
+	}
+	if p != nil && p.accidental != nil {
+		w.leaf("accidental", accidentalNames[*p.accidental])
+	}
+	if n.Triplet {
+		w.open("time-modification")
+		w.number("actual-notes", 3)
+		w.number("normal-notes", 2)
+		w.close()
+	}
+	w.staff(who[0])
+	w.notations(n, p, index, who)
+	if n.Lyric != "" && index == 0 {
+		w.open("lyric", "number", "1")
+		w.leaf("syllabic", "single")
+		w.leaf("text", n.Lyric)
+		w.close()
+	}
+	w.close()
+}
+
+func (w *partWriter) notations(n *plannedNote, p *plannedPitch, index int, who [2]int) {
+	w.openOptional("notations")
+	defer w.close()
+	if p != nil && p.tieStops {
+		w.leaf("tied", "", "type", "stop")
+	}
+	if p != nil && p.tieStart {
+		w.leaf("tied", "", "type", "start")
+	}
+	if index > 0 { // the rest belongs to the chord, not to each note
+		return
+	}
+	switch n.slur {
+	case "start":
+		w.leaf("slur", "", "type", "start", "number", w.slurs.start(who))
+	case "stop":
+		w.leaf("slur", "", "type", "stop", "number", w.slurs.stop(who))
+	}
+	if n.tuplet != "" {
+		w.leaf("tuplet", "", "type", n.tuplet, "number", "1")
+	}
+	for _, group := range []string{"articulations", "technical"} {
+		w.openOptional(group)
+		for _, marking := range n.Articulations {
+			for _, a := range articulationXML {
+				if a.marking == marking && a.group == group {
+					w.leaf(a.element, "")
+				}
+			}
+		}
+		if group == "technical" && n.Finger != "" {
+			w.leaf("fingering", n.Finger)
+		}
+		w.close()
+	}
+	if n.Fermata {
+		w.leaf("fermata", "", "type", "upright")
+	}
+}
+
+// spanNumbers hands out the numbers that tell overlapping slurs, or hairpins,
+// apart. Each voice has at most one open.
+type spanNumbers struct{ open map[[2]int]int }
+
+func (s *spanNumbers) start(who [2]int) string {
+	if s.open == nil {
+		s.open = map[[2]int]int{}
+	}
+	used := map[int]bool{}
+	for _, n := range s.open {
+		used[n] = true
+	}
+	n := 1
+	for used[n] {
+		n++
+	}
+	s.open[who] = n
+	return strconv.Itoa(n)
+}
+
+func (s *spanNumbers) stop(who [2]int) string {
+	n := s.open[who]
+	delete(s.open, who)
+	return strconv.Itoa(n)
+}
+
+// xmlWriter writes indented XML. Attributes are name, value pairs.
+type xmlWriter struct {
+	buf     bytes.Buffer
+	elems   []string
+	pending []string // elements to write only if something goes inside them
+}
+
+func (w *xmlWriter) open(name string, attrs ...string) {
+	w.startLine()
+	w.tag(name, attrs)
+	w.buf.WriteString(">\n")
+	w.elems = append(w.elems, name)
+}
+
+// openOptional opens an element that is left out if it ends up empty.
+func (w *xmlWriter) openOptional(name string) { w.pending = append(w.pending, name) }
+
+func (w *xmlWriter) close() {
+	if n := len(w.pending); n > 0 {
+		w.pending = w.pending[:n-1]
+		return
+	}
+	name := w.elems[len(w.elems)-1]
+	w.elems = w.elems[:len(w.elems)-1]
+	w.startLine()
+	fmt.Fprintf(&w.buf, "</%s>\n", name)
+}
+
+func (w *xmlWriter) leaf(name, text string, attrs ...string) {
+	w.startLine()
+	w.tag(name, attrs)
+	if text == "" {
+		w.buf.WriteString("/>\n")
+		return
+	}
+	w.buf.WriteByte('>')
+	xml.EscapeText(&w.buf, []byte(text))
+	fmt.Fprintf(&w.buf, "</%s>\n", name)
+}
+
+func (w *xmlWriter) number(name string, n int) { w.leaf(name, strconv.Itoa(n)) }
+
+func (w *xmlWriter) startLine() {
+	pending := w.pending
+	w.pending = nil
+	for _, name := range pending {
+		w.open(name)
+	}
+	w.buf.WriteString(strings.Repeat("  ", len(w.elems)))
+}
+
+func (w *xmlWriter) tag(name string, attrs []string) {
+	w.buf.WriteString("<" + name)
+	for i := 0; i+1 < len(attrs); i += 2 {
+		fmt.Fprintf(&w.buf, ` %s="`, attrs[i])
+		xml.EscapeText(&w.buf, []byte(attrs[i+1]))
+		w.buf.WriteByte('"')
+	}
+}

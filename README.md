@@ -8,9 +8,13 @@ Tested with MuseScore 3.2.3. MuseScore 4 is untested.
 
 ## Setup
 
-You need Python 3.10 or later, and MuseScore. In this folder:
+You need [Go](https://go.dev/dl/) 1.25 or later to build it, and MuseScore to run
+it. In this folder:
 
-    pip install .
+    go build ./cmd/musetool
+
+That makes one file, `musetool` (`musetool.exe` on Windows), which needs nothing
+else installed except MuseScore. Put it anywhere on your PATH.
 
 If MuseScore isn't found automatically, set the `MUSESCORE` environment variable
 to its executable. If versions 3 and 4 are both installed, musetool uses 3.
@@ -19,7 +23,7 @@ to its executable. If versions 3 and 4 are both installed, musetool uses 3.
 
 Claude Code:
 
-    claude mcp add --scope user musetool -- python -m musetool.server
+    claude mcp add --scope user musetool -- musetool mcp
 
 Claude Desktop: run `musetool mcp-config`, and copy the `musetool` entry it
 prints into `claude_desktop_config.json` (Settings, Developer, Edit Config).
@@ -51,11 +55,19 @@ No command or tool replaces an existing file unless told to, with `--force` or
 
 ## Score format
 
-See [format.md](src/musetool/format.md).
+See [format.md](core/format.md).
+
+## Code
+
+- `core` does all the work: `notation.go` reads a measure, `validate.go` checks a
+  score, `plan.go` and `musicxml.go` write it, and `musescore.go` runs MuseScore.
+- `server` (MCP) and `cmd/musetool` (command line) are thin layers over it.
+
+The instrument table comes from music21; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Tests
 
-    pip install -e ".[test]"
-    pytest
+    go test ./...
 
 Tests that need MuseScore are skipped when it isn't installed.
