@@ -31,7 +31,8 @@ var (
 		line, octave int
 	}{
 		"treble": {"G", 2, 0}, "bass": {"F", 4, 0}, "alto": {"C", 3, 0},
-		"tenor": {"C", 4, 0}, "treble8vb": {"G", 2, -1},
+		"tenor": {"C", 4, 0}, "treble8vb": {"G", 2, -1}, "bass8vb": {"F", 4, -1},
+		"percussion": {"percussion", 2, 0}, "tab": {"TAB", 5, 0},
 	}
 )
 
@@ -60,7 +61,7 @@ func (s *Score) MusicXML() []byte {
 	}
 	w.close()
 	for i, p := range s.Parts {
-		pw := &partWriter{xmlWriter: w, score: s, part: p, first: i == 0}
+		pw := &partWriter{xmlWriter: w, score: s, part: p, index: i}
 		for _, staff := range p.Staves {
 			pw.staves = append(pw.staves, planStaff(staff, s.Measures, p.Instrument.Transpose))
 		}
@@ -76,6 +77,8 @@ func (s *Score) MusicXML() []byte {
 
 func partID(i int) string { return fmt.Sprintf("P%d", i+1) }
 
+func drumID(part int, drum string) string { return partID(part) + "-" + drum }
+
 func writePartInfo(w *xmlWriter, i int, p Part) {
 	in := p.Instrument
 	id := partID(i)
@@ -83,6 +86,23 @@ func writePartInfo(w *xmlWriter, i int, p Part) {
 	w.leaf("part-name", p.Name)
 	if in.Abbreviation != "" {
 		w.leaf("part-abbreviation", in.Abbreviation)
+	}
+	if p.Drums {
+		kit := drumsIn(p)
+		for _, d := range kit {
+			w.open("score-instrument", "id", drumID(i, d.name))
+			w.leaf("instrument-name", d.title)
+			w.close()
+		}
+		for _, d := range kit {
+			w.open("midi-instrument", "id", drumID(i, d.name))
+			w.number("midi-channel", 10)
+			w.number("midi-program", 1)
+			w.number("midi-unpitched", d.midi+1) // MusicXML counts from 1
+			w.close()
+		}
+		w.close()
+		return
 	}
 	w.open("score-instrument", "id", id+"-I1")
 	w.leaf("instrument-name", in.Name)
@@ -113,7 +133,7 @@ type partWriter struct {
 	*xmlWriter
 	score  *Score
 	part   Part
-	first  bool                 // the top part carries tempos, rehearsal marks and endings
+	index  int                  // from 0; the top part carries tempos, rehearsal marks and endings
 	staves [][][][]*plannedNote // [staff][measure][voice][note]
 
 	slurs, hairpins spanNumbers
@@ -128,7 +148,7 @@ func (w *partWriter) measure(m int) {
 	w.open("measure", "number", strconv.Itoa(number))
 	w.leftBarline(m)
 	w.attributes(m)
-	if w.first {
+	if w.index == 0 {
 		w.tempo(info)
 		if info.Rehearsal != "" {
 			w.direction(1, func() { w.leaf("rehearsal", info.Rehearsal) })
@@ -163,7 +183,7 @@ func (w *partWriter) measure(m int) {
 func (w *partWriter) leftBarline(m int) {
 	var ending *Ending
 	for i, e := range w.score.Endings {
-		if w.first && e.First == m+1 {
+		if w.index == 0 && e.First == m+1 {
 			ending = &w.score.Endings[i]
 		}
 	}
@@ -190,7 +210,7 @@ func (w *partWriter) rightBarline(m int) {
 			continue
 		}
 		repeat = repeat || e.Repeat
-		if w.first {
+		if w.index == 0 {
 			ending = &w.score.Endings[i]
 		}
 	}
@@ -248,8 +268,18 @@ func (w *partWriter) attributes(m int) {
 			w.number("staves", len(w.staves))
 		}
 		for i, s := range w.part.Staves {
-			if s.Clef != "" {
+			switch {
+			case w.part.Drums:
+				w.clef("percussion", i+1)
+			case s.Tab != nil:
+				w.clef("tab", i+1)
+			case s.Clef != "":
 				w.clef(s.Clef, i+1)
+			}
+		}
+		for i, s := range w.part.Staves {
+			if s.Tab != nil {
+				w.tuning(s.Tab, i+1)
 			}
 		}
 		if transpose != (Interval{}) {
@@ -262,6 +292,21 @@ func (w *partWriter) attributes(m int) {
 			}
 			w.close()
 		}
+	}
+	w.close()
+}
+
+func (w *partWriter) tuning(t Tuning, staff int) {
+	w.open("staff-details", "number", strconv.Itoa(staff))
+	w.number("staff-lines", len(t))
+	for i, p := range t {
+		w.open("staff-tuning", "line", strconv.Itoa(i+1))
+		w.leaf("tuning-step", string("CDEFGAB"[p.Step]))
+		if p.Alter != 0 {
+			w.number("tuning-alter", p.Alter)
+		}
+		w.number("tuning-octave", p.Octave)
+		w.close()
 	}
 	w.close()
 }
@@ -346,6 +391,7 @@ func (w *partWriter) note(n *plannedNote, staff, voice int, clefWritten bool) {
 		w.direction(staff, func() { w.leaf("wedge", "", "type", kind, "number", number) })
 	}
 
+	w.figures(n)
 	if n.isRest() {
 		w.noteElement(n, nil, 0, who)
 	}
@@ -378,6 +424,11 @@ func (w *partWriter) noteElement(n *plannedNote, p *plannedPitch, index int, who
 		w.leaf("rest", "", "measure", "yes")
 	case p == nil:
 		w.leaf("rest", "")
+	case p.Drum != "":
+		w.open("unpitched")
+		w.leaf("display-step", string("CDEFGAB"[p.Step]))
+		w.number("display-octave", p.Octave)
+		w.close()
 	default:
 		w.open("pitch")
 		w.leaf("step", string("CDEFGAB"[p.Step]))
@@ -396,6 +447,9 @@ func (w *partWriter) noteElement(n *plannedNote, p *plannedPitch, index int, who
 	if p != nil && p.tieStart {
 		w.leaf("tie", "", "type", "start")
 	}
+	if p != nil && p.Drum != "" {
+		w.leaf("instrument", "", "id", drumID(w.index, p.Drum))
+	}
 	// Each staff has its own block of voices, as in MuseScore.
 	w.number("voice", (who[0]-1)*maxVoices+who[1])
 	if !n.WholeMeasure {
@@ -412,6 +466,13 @@ func (w *partWriter) noteElement(n *plannedNote, p *plannedPitch, index int, who
 		w.number("actual-notes", 3)
 		w.number("normal-notes", 2)
 		w.close()
+	}
+	if p != nil && p.Drum != "" {
+		// Hands go up and feet down, wherever the drum is on the staff.
+		w.leaf("stem", []string{"up", "down"}[(who[1]-1)%2])
+		if head := findDrum(p.Drum).head; head != "" {
+			w.leaf("notehead", head)
+		}
 	}
 	w.staff(who[0])
 	w.notations(n, p, index, who)
@@ -432,6 +493,13 @@ func (w *partWriter) notations(n *plannedNote, p *plannedPitch, index int, who [
 	}
 	if p != nil && p.tieStart {
 		w.leaf("tied", "", "type", "start")
+	}
+	if tab := w.part.Staves[who[0]-1].Tab; tab != nil && p != nil {
+		fret, _ := tab.fret(n.Pitches[index], n.Strings[index])
+		w.open("technical")
+		w.number("string", n.Strings[index])
+		w.number("fret", fret)
+		w.close()
 	}
 	if index > 0 { // the rest belongs to the chord, not to each note
 		return

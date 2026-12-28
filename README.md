@@ -55,12 +55,15 @@ No command or tool replaces an existing file unless told to, with `--force` or
 
 ## Score format
 
-See [format.md](core/format.md).
+See [format.md](core/format.md). It covers standard notation, tablature, drum
+sets and figured bass, and `examples` has a score for each.
 
 ## Code
 
 - `core` does all the work: `notation.go` reads a measure, `validate.go` checks a
   score, `plan.go` and `musicxml.go` write it, and `musescore.go` runs MuseScore.
+  `tab.go`, `link.go` (keeps tablature in step with its standard staff),
+  `drums.go` and `figures.go` cover the rest.
 - `server` (MCP) and `cmd/musetool` (command line) are thin layers over it.
 
 The instrument table comes from music21; see

@@ -17,6 +17,7 @@ var instrumentData []byte
 
 // Instrument is what a score needs to know about an instrument.
 type Instrument struct {
+	Kind         string `json:"-"`    // such as Violin; a key of instruments.json
 	Name         string `json:"name"` // as the description wrote it
 	Abbreviation string `json:"abbreviation"`
 	Program      int    `json:"program"` // General MIDI sound from 1, or 0 for none
@@ -79,7 +80,7 @@ func FindInstrument(name string) *Instrument {
 			}
 		}
 	}
-	best.Name = name
+	best.Name, best.Kind = name, bestKind
 	return best
 }
 

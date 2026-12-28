@@ -219,7 +219,7 @@ func readBack(root *element) (sounds []sound, clefs, hairpins []mark) {
 						at += duration
 					}
 					if p := e.child("pitch"); p != nil {
-						midi := 12 + Pitch{strings.Index("CDEFGAB", p.text("step")), p.number("alter"), p.number("octave")}.semitones() + transpose
+						midi := 12 + Pitch{Step: strings.Index("CDEFGAB", p.text("step")), Alter: p.number("alter"), Octave: p.number("octave")}.semitones() + transpose
 						tied := slices.ContainsFunc(e.all("tie"), func(t *element) bool { return t.attr("type") == "start" })
 						notes = append(notes, heldNote{sound{staff, noteStart, duration, midi}, tied})
 					}

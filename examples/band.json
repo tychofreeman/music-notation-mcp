@@ -1,0 +1,39 @@
+{
+  "title": "Kitchen Table Blues",
+  "composer": "musetool example",
+  "key": "E minor",
+  "time": "4/4",
+  "tempo": 100,
+  "parts": [
+    {
+      "name": "Guitar",
+      "tab": "linked",
+      "measures": [
+        "E4:e{mf} G4:e A4:e B4:e~ B4:q (A4:e G4:e)",
+        "[E3 B3 E4 G4]:q [E3 B3 E4 G4]:q{stacc} r:q E4:e/3 G4:e/3 A4:e/3",
+        "B4:q{string=2} D5:q{string=1} B4:h | E3:h{string=5} D3:h",
+        "[E2 B2 E3 G3 B3 E4]:w"
+      ]
+    },
+    {
+      "name": "Bass",
+      "instrument": "Electric Bass",
+      "tab": "only",
+      "measures": [
+        "E1:q G1:q A1:q B1:q",
+        "E1:q E1:e G1:e A1:q A#1:e B1:e",
+        "G1:h D2:h",
+        "E1:w"
+      ]
+    },
+    {
+      "name": "Drums",
+      "measures": [
+        "hihat:e hihat:e [snare hihat]:e hihat:e hihat:e hihat:e [snare hihat]:e openhat:e | kick:q r:q kick:e kick:e r:q",
+        "ride:e ride:e [snare ride]:e ride:e ride:e ride:e [snare bell]:e ride:e | kick:q pedalhat:q kick:q pedalhat:q",
+        "tom1:s tom1:s tom1:s tom1:s tom2:s tom2:s tom2:s tom2:s floor:q{acc} snare:q",
+        "crash:w{ferm} | kick:w"
+      ]
+    }
+  ]
+}

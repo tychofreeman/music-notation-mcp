@@ -5,8 +5,10 @@ A score is one JSON object. A full example is at the end.
 - Top level: `title`, `composer`, `key` ("G major"), `time` ("3/4"), `tempo`,
   `tempo_text`, `pickup` (length in quarter notes), `parts`, `changes`, `endings`.
 - Part: `name`, `instrument` (defaults to the name), and either `clef` +
-  `measures`, or `staves` (a list of `clef` + `measures`) for piano.
-- Clefs: `treble`, `bass`, `alto`, `tenor`, `treble8vb`.
+  `measures`, or `staves` (a list of `clef` + `measures`) for piano. For
+  tablature add `tab`, and for drums see below.
+- Clefs: `treble`, `bass`, `alto`, `tenor`, `treble8vb` and `bass8vb` (both
+  sound an octave lower than they look, as guitar and bass guitar do).
 - `changes`: entries with `measure` plus any of `key`, `time`, `tempo`,
   `tempo_text`, `rehearsal`, `repeat_start`, `repeat_end`, `barline`.
 - `endings`: first and second endings, such as
@@ -44,7 +46,7 @@ Each measure is a string of `pitch:duration` tokens.
 
 Accidentals are always explicit: in G major, write `F#3`, not `F3`.
 
-Markings: `stacc ten acc marc up down ferm`, dynamics `ppp` to `fff` plus
+Other markings: `stacc ten acc marc up down ferm`, dynamics `ppp` to `fff` plus
 `sf sfz fp`, and `finger=2`, `lyric=la`, `text=pizz.` (values can't contain
 commas or `}`).
 
@@ -58,6 +60,43 @@ voice, or with the note marked `!`. For a hairpin on one note, write `C4:w{<,!}`
 Grace notes take no time, so they don't count towards the measure's beats. They
 accept only articulations and fingerings. To slur one to its main note, write
 `(D5:e{grace} C5:q)`.
+
+## Tablature
+
+Add `tab` to a part for guitar, bass, ukulele, banjo, mandolin or similar:
+
+- `"tab": "linked"` gives a standard staff with tablature below it. In a `.mscz`,
+  changing a note in one changes the other.
+- `"tab": "only"` gives tablature alone. It doesn't print rests.
+
+Write notes as usual, at sounding pitch. Strings and frets are chosen for you,
+as low on the neck as possible. To choose, add `string=` with 1 for the highest
+string: `B4:q{string=2}`, or for a chord one string per note in the same order,
+`[E3 B3]:q{string=5 4}`.
+
+These instruments have a usual tuning. For others, or another tuning, list the
+open strings with the lowest line first:
+`"tuning": ["D2", "A2", "D3", "G3", "B3", "E4"]`.
+
+## Drums
+
+Give the part the instrument `Drums`, and no `clef`. Write drum names instead of
+pitches: `[snare hihat]:e`. Put hands in the first voice (stems up) and feet in
+the second (stems down): `hihat:q [snare hihat]:q | kick:h`.
+
+`kick snare stick hihat openhat pedalhat ride bell crash splash china tom1 tom2
+floor cowbell tambourine clap`
+
+`stick` is a side stick, `bell` is the bell of the ride cymbal, and `tom1` is the
+higher tom.
+
+## Figured bass
+
+Add `fig=` to a bass note, with figures from top to bottom: `D3:q{fig=6 5}`. A
+figure is a number from 1 to 9 with an optional `#`, `b` or `n` (natural) before
+it, or one of those alone for the third. `6+` is a raised 6, and `5/` a
+diminished 5. To change figures while the note lasts, put `-` between them:
+`G2:h{fig=6 4-5 3}` divides the note equally.
 
 Not supported yet: tuplets other than triplets, and grace notes after a note.
 
