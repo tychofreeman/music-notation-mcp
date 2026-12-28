@@ -22,6 +22,15 @@ type Pitch struct {
 	Step   int // 0 for C to 6 for B
 	Alter  int // semitones: 1 for a sharp, -1 for a flat
 	Octave int
+	Drum   string // for a drum, its name; the rest is then its place on the staff
+}
+
+// String spells a pitch as a description does.
+func (p Pitch) String() string {
+	if p.Drum != "" {
+		return p.Drum
+	}
+	return fmt.Sprintf("%c%s%d", "CDEFGAB"[p.Step], alterNames[p.Alter], p.Octave)
 }
 
 // Event is one note, chord or rest, with its markings.
@@ -46,6 +55,10 @@ type Event struct {
 	Lyric, Text   string
 	Finger        string
 	Fermata       bool
+
+	Figures      [][]Figure // figured bass: stacks that follow each other
+	StringChoice []int      // strings the description asked for, one per pitch
+	Strings      []int      // strings to play on in tablature, one per pitch
 }
 
 func (e *Event) isRest() bool { return len(e.Pitches) == 0 }
@@ -62,19 +75,26 @@ var (
 	}
 	articulations = []string{"stacc", "ten", "acc", "marc", "up", "down"}
 	dynamics      = []string{"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "sfz", "fp"}
-	clefs         = []string{"treble", "bass", "alto", "tenor", "treble8vb"}
+	clefs         = []string{"treble", "bass", "alto", "tenor", "treble8vb", "bass8vb"}
 
 	pitchPattern = regexp.MustCompile(`^([A-G])(##|bb|#|b)?(\d)$`)
-	tokenPattern = regexp.MustCompile(
+	notePattern  = tokenPattern(`[A-G](?:##|bb|#|b)?\d`)
+	drumPattern  = tokenPattern(`[a-z]\w*`)
+	alterNames   = map[int]string{-2: "bb", -1: "b", 1: "#", 2: "##"}
+	alters       = map[string]int{"": 0, "#": 1, "##": 2, "b": -1, "bb": -2}
+)
+
+// tokenPattern matches one note, chord or rest, given how a note is named.
+func tokenPattern(note string) *regexp.Regexp {
+	return regexp.MustCompile(
 		`^(\()?` + // 1: slur opens
-			`(\[[^\]]*\]|r|[A-G](?:##|bb|#|b)?\d)` + // 2: what sounds
+			`(\[[^\]]*\]|r|` + note + `)` + // 2: what sounds
 			`:([whqest])(\.{0,2})(/3)?` + // 3, 4, 5: note value, dots, triplet
 			`(~)?` + // 6: tie
 			`(?:\{([^}]*)\})?` + // 7: markings
 			`(\))?` + // 8: slur closes
 			`(?:\s+|$)`)
-	alters = map[string]int{"": 0, "#": 1, "##": 2, "b": -1, "bb": -2}
-)
+}
 
 func parsePitch(text string) (Pitch, error) {
 	m := pitchPattern.FindStringSubmatch(text)
@@ -86,8 +106,9 @@ func parsePitch(text string) (Pitch, error) {
 }
 
 // parseMeasure turns "C5:h D5:h | C4:w" into one list of events per voice.
-// It reports at most one problem per voice.
-func parseMeasure(text string) ([][]Event, []string) {
+// It reports at most one problem per voice. In a drum part, notes are drum
+// names.
+func parseMeasure(text string, drums bool) ([][]Event, []string) {
 	texts := strings.Split(text, "|")
 	if len(texts) > maxVoices {
 		return nil, []string{fmt.Sprintf("has %d voices; a staff can have at most %d", len(texts), maxVoices)}
@@ -100,7 +121,7 @@ func parseMeasure(text string) ([][]Event, []string) {
 			voices = append(voices, []Event{{WholeMeasure: true}})
 			continue
 		}
-		events, err := parseVoice(t)
+		events, err := parseVoice(t, drums)
 		if err == nil && i > 0 && slices.ContainsFunc(events, func(e Event) bool { return e.Clef != "" }) {
 			err = fmt.Errorf("put clef changes in the first voice")
 		}
@@ -120,19 +141,23 @@ func parseMeasure(text string) ([][]Event, []string) {
 	return voices, nil
 }
 
-func parseVoice(text string) ([]Event, error) {
+func parseVoice(text string, drums bool) ([]Event, error) {
 	if text == "" {
 		return nil, fmt.Errorf("is empty (write R for a whole-measure rest)")
+	}
+	pattern := notePattern
+	if drums {
+		pattern = drumPattern
 	}
 	var events []Event
 	afterGrace := false
 	for text != "" {
-		m := tokenPattern.FindStringSubmatch(text)
+		m := pattern.FindStringSubmatch(text)
 		if m == nil {
 			return nil, fmt.Errorf("can't read %q", strings.Fields(text)[0])
 		}
 		text = text[len(m[0]):]
-		ev, err := parseEvent(m)
+		ev, err := parseEvent(m, drums)
 		if err != nil {
 			return nil, err
 		}
@@ -148,8 +173,8 @@ func parseVoice(text string) ([]Event, error) {
 	return events, nil
 }
 
-// parseEvent reads one token from the groups that tokenPattern matched.
-func parseEvent(m []string) (Event, error) {
+// parseEvent reads one token from the groups that a token pattern matched.
+func parseEvent(m []string, drums bool) (Event, error) {
 	value := noteValues[m[3]]
 	ev := Event{
 		NoteType: value.name, Dots: len(m[4]), Triplet: m[5] != "", Tied: m[6] != "",
@@ -173,6 +198,14 @@ func parseEvent(m []string) (Event, error) {
 		names = []string{m[2]}
 	}
 	for _, name := range names {
+		if drums {
+			d := findDrum(name)
+			if d == nil {
+				return ev, fmt.Errorf("unknown drum %q (use %s)", name, drumNames())
+			}
+			ev.Pitches = append(ev.Pitches, d.note())
+			continue
+		}
 		p, err := parsePitch(name)
 		if err != nil {
 			return ev, err
@@ -197,6 +230,12 @@ func parseEvent(m []string) (Event, error) {
 	if ev.isRest() && (ev.Articulations != nil || ev.Lyric != "" || ev.Finger != "") {
 		return ev, fmt.Errorf("a rest can't have articulations, fingerings or lyrics")
 	}
+	if ev.isRest() && (ev.Figures != nil || ev.StringChoice != nil) {
+		return ev, fmt.Errorf("a rest can't have figures or strings")
+	}
+	if drums && (ev.Figures != nil || ev.StringChoice != nil || ev.Clef != "") {
+		return ev, fmt.Errorf("a drum part can't have figures, strings or clefs")
+	}
 	if ev.Grace != "" {
 		switch {
 		case ev.isRest():
@@ -204,7 +243,7 @@ func parseEvent(m []string) (Event, error) {
 		case ev.Tied || m[4] != "" || m[5] != "":
 			return ev, fmt.Errorf("a grace note can't be tied, dotted or a triplet")
 		case ev.Dynamic != "" || ev.Fermata || ev.Lyric != "" || ev.Text != "" ||
-			ev.Clef != "" || ev.Hairpin != "" || ev.HairpinEnd:
+			ev.Clef != "" || ev.Hairpin != "" || ev.HairpinEnd || ev.Figures != nil:
 			return ev, fmt.Errorf("a grace note takes only articulations and fingerings; " +
 				"put other markings on the note after it")
 		}
@@ -239,6 +278,21 @@ func (e *Event) addMarking(marking string) error {
 		e.Text = value
 	case name == "finger" && value != "" && strings.Trim(value, "0123456789") == "":
 		e.Finger = value
+	case name == "fig" && value != "":
+		figures, err := parseFigures(value)
+		if err != nil {
+			return err
+		}
+		e.Figures = figures
+	case name == "string" && value != "":
+		e.StringChoice = nil
+		for _, s := range strings.Fields(value) {
+			n, err := strconv.Atoi(s)
+			if err != nil {
+				return fmt.Errorf("bad string %q (expected a number, with 1 for the highest string)", s)
+			}
+			e.StringChoice = append(e.StringChoice, n)
+		}
 	default:
 		return fmt.Errorf("unknown marking %q", marking)
 	}

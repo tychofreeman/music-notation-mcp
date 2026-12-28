@@ -1,0 +1,22 @@
+{
+  "title": "Continuo Exercise",
+  "composer": "musetool example",
+  "key": "D minor",
+  "time": "4/4",
+  "parts": [
+    {
+      "name": "Violin",
+      "measures": ["A4:h D5:h", "D5:h C#5:h", "D5:w"]
+    },
+    {
+      "name": "Continuo",
+      "instrument": "Harpsichord",
+      "clef": "bass",
+      "measures": [
+        "D3:h F3:h{fig=6}",
+        "G3:q{fig=6 5} Bb2:q{fig=6+} A2:h{fig=6 4-5 #}",
+        "D3:w{fig=8 5 n}"
+      ]
+    }
+  ]
+}

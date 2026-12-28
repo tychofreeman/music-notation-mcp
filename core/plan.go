@@ -196,6 +196,9 @@ func addAccidentals(voices [][]*plannedNote, key int) {
 	for _, n := range notes {
 		for i := range n.written {
 			p := &n.written[i]
+			if p.Drum != "" {
+				continue
+			}
 			place := [2]int{p.Step, p.Octave}
 			alter, changed := current[place]
 			if !changed {

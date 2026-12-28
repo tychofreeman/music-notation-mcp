@@ -25,12 +25,18 @@ type Part struct {
 	Name       string
 	Instrument *Instrument
 	Staves     []*Staff
+	Drums      bool // a drum set, whose notes are drums
+	Linked     bool // a standard staff, and tablature that shows the same notes
+
+	hasTab bool // tab was given, even if something is wrong with it
+	tuning Tuning
 }
 
 // Staff holds the music: Measures[measure][voice][event].
 type Staff struct {
 	Clef     string // empty to let MuseScore choose
 	Measures [][][]Event
+	Tab      Tuning // for tablature
 
 	where string
 	raw   []any
@@ -149,8 +155,16 @@ func readScore(o object) *Score {
 	}
 
 	score.Endings = readEndings(o, score.Measures)
-	for _, s := range staves {
-		readStaff(s, score.Measures, found)
+	for i := range score.Parts {
+		p := &score.Parts[i]
+		for _, s := range p.Staves {
+			readStaff(s, score.Measures, p.Drums, found)
+		}
+		if p.tuning != nil && len(p.Staves) == 1 {
+			p.addTab(found)
+		} else if !p.hasTab {
+			p.rejectStrings(found)
+		}
 	}
 	return score
 }
@@ -230,7 +244,7 @@ func readPart(number int, raw any, found *problems) Part {
 	o := object{fields, where, found}
 	part := Part{Name: o.text("name")}
 	o.where = fmt.Sprintf("part %d (%s)", number, cmp.Or(part.Name, "unnamed"))
-	o.allowOnly("name", "instrument", "clef", "measures", "staves")
+	o.allowOnly("name", "instrument", "clef", "measures", "staves", "tab", "tuning")
 
 	instrument := cmp.Or(o.text("instrument"), part.Name)
 	part.Instrument = FindInstrument(instrument)
@@ -238,6 +252,16 @@ func readPart(number int, raw any, found *problems) Part {
 		found.add("%s: unknown instrument %q", o.where, instrument)
 	}
 	part.Name = cmp.Or(part.Name, instrument)
+	part.Drums = part.Instrument != nil && part.Instrument.Kind == "DrumSet"
+	if part.Drums {
+		if o.has("clef") || o.has("tab") {
+			found.add("%s: a drum part has no 'clef' or 'tab'", o.where)
+		}
+		if o.has("staves") {
+			found.add("%s: a drum part takes 'measures', not 'staves'", o.where)
+		}
+	}
+	part.tuning = readTab(o, &part)
 
 	if o.has("staves") == o.has("measures") {
 		found.add("%s: give either 'measures' or 'staves'", o.where)
@@ -414,14 +438,14 @@ type voiceState struct {
 	tiedFrom           []Pitch
 }
 
-func readStaff(s *Staff, measures []Measure, found *problems) {
+func readStaff(s *Staff, measures []Measure, drums bool, found *problems) {
 	states := map[int]*voiceState{} // by voice number
 	for i, raw := range s.raw {
 		number, where := i+1, fmt.Sprintf("%s, measure %d", s.where, i+1)
 		var voices [][]Event
 		if text, ok := raw.(string); ok {
 			var wrong []string
-			voices, wrong = parseMeasure(text)
+			voices, wrong = parseMeasure(text, drums)
 			for _, p := range wrong {
 				found.add("%s: %s", where, p)
 			}

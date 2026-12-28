@@ -181,7 +181,7 @@ func TestTripletBrackets(t *testing.T) {
 		"C3:s/3 C3:s/3 C3:e/3 C3:e/3":               "[--]",
 		"C3:e/3 r:e/3 C3:e{grace} C3:e/3 C3:q":      "[--]-",
 	} {
-		events, err := parseVoice(measure)
+		events, err := parseVoice(measure, false)
 		if err != nil {
 			t.Fatal(err)
 		}

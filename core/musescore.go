@@ -258,6 +258,43 @@ func Create(description []byte, out string, force bool) error {
 	if err := os.WriteFile(xml, score.MusicXML(), 0o600); err != nil {
 		return err
 	}
-	_, err = Convert(xml, out, force)
+	ready, err := score.link(xml)
+	if err != nil {
+		return err
+	}
+	_, err = Convert(ready, out, force)
 	return err
+}
+
+// link has MuseScore read a MusicXML file, then links each standard staff to
+// its tablature. It returns the file to go on with: the same one if there is
+// nothing to link.
+func (s *Score) link(xml string) (string, error) {
+	var mains []int
+	staff := 1
+	for _, p := range s.Parts {
+		if p.Linked {
+			mains = append(mains, staff)
+		}
+		staff += len(p.Staves)
+	}
+	if mains == nil {
+		return xml, nil
+	}
+	path := filepath.Join(filepath.Dir(xml), "unlinked.mscx")
+	if _, err := Convert(xml, path, false); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	mscx := string(data)
+	for _, main := range mains {
+		if mscx, err = linkStaves(mscx, main); err != nil {
+			return "", err
+		}
+	}
+	path = filepath.Join(filepath.Dir(xml), "score.mscx")
+	return path, os.WriteFile(path, []byte(mscx), 0o600)
 }
