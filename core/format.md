@@ -1,6 +1,5 @@
 # Score format
 
-
 A score is one JSON object. A full example is at the end.
 
 - Top level: `title`, `composer`, `key` ("G major"), `time` ("3/4"), `tempo`,
