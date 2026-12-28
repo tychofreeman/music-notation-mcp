@@ -68,7 +68,7 @@ func TestBadNotation(t *testing.T) {
 		{"leading nowhere", []string{"C3:w~"}},
 		{"leads into a rest", []string{"C3:w~", "R"}},
 		{"beats", []string{"C3:e/3 D3:e/3 E3:h."}},
-		{"triplet group is incomplete", []string{"C3:e/3 D3:q E3:h F3:e/3 G3:e/3"}},
+		{"tuplet group is incomplete (3 in the time of 2)", []string{"C3:e/3 D3:q E3:h F3:e/3 G3:e/3"}},
 		{"unknown marking", []string{"C3:w{loud}"}},
 		{"voice 2: has 2 quarter-note beats", []string{"C3:w | C3:h"}},
 		{"voice 2: can't read", []string{"C3:w | H3:w"}},
@@ -83,6 +83,12 @@ func TestBadNotation(t *testing.T) {
 		{"unknown clef", []string{"C3:w{clef=soprano}"}},
 		{"opening clef", []string{"C3:w{clef=tenor}"}},
 		{"first voice", []string{"C3:w", "C3:w | E3:w{clef=tenor}"}},
+		{"tuplet group is incomplete (5 in", []string{"C3:e/5 D3:e/5 E3:e/5 F3:e/5 G3:s/5 A3:h"}},
+		{"tuplet group is incomplete (3 in", []string{"C3:e/3:2q D3:e/3:2q E3:e/3:2q C3:h."}},
+		{"bad tuplet", []string{"C3:e/1"}},
+		{"bad tuplet", []string{"C3:e/4:4"}},
+		{"bad tuplet", []string{"C3:e/16"}},
+		{"can't read tuplet", []string{"C3:e/5e"}},
 	} {
 		t.Run(strings.Join(c.measures, " / "), func(t *testing.T) {
 			expectProblem(t, cello(nil, c.measures...), c.want)
@@ -174,12 +180,18 @@ func TestTransposedKeysStayReadable(t *testing.T) {
 	}
 }
 
-func TestTripletBrackets(t *testing.T) {
+func TestTupletBrackets(t *testing.T) {
 	for measure, want := range map[string]string{
-		"C3:e/3 C3:e/3 C3:e/3 C3:e/3 C3:e/3 C3:e/3": "[-][-]",
-		"C3:q/3 C3:e/3 C3:e/3 C3:q/3":               "[--]",
-		"C3:s/3 C3:s/3 C3:e/3 C3:e/3":               "[--]",
-		"C3:e/3 r:e/3 C3:e{grace} C3:e/3 C3:q":      "[--]-",
+		"C3:e/3 C3:e/3 C3:e/3 C3:e/3 C3:e/3 C3:e/3":               "[-][-]",
+		"C3:q/3 C3:e/3 C3:e/3 C3:q/3":                             "[][]",
+		"C3:s/3 C3:s/3 C3:e/3 C3:e/3":                             "[--]",
+		"C3:e/3 r:e/3 C3:e{grace} C3:e/3 C3:q":                    "[--]-",
+		"C3:e./3 C3:s/3 C3:e/3":                                   "[-]",
+		"C3:q/3:2q C3:e/3:2q C3:e/3:2q C3:q/3:2q":                 "[--]",
+		"C3:e/3 C3:e/3 C3:e/3 C3:e/5 C3:e/5 C3:e/5 C3:e/5 C3:e/5": "[-][---]",
+		"C3:e/6 C3:e/6 C3:e/6 C3:e/6 C3:e/6 C3:e/6":               "[----]",
+		"C3:e/6 C3:e/6 C3:s/6 C3:s/6 C3:e/6 C3:e/6 C3:e/6":        "[-----]",
+		"C3:e/2 C3:e/2 C3:e/2 C3:e/2":                             "[][]",
 	} {
 		events, err := parseVoice(measure, false)
 		if err != nil {
