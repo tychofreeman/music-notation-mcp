@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gorefactor": {
+      "command": "tools/gorefactor/run.sh",
+      "args": ["refactor-mcp", "-no-code-by-text"]
+    }
+  }
+}

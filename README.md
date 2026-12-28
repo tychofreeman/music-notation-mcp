@@ -71,3 +71,22 @@ The instrument table comes from music21; see
     go test ./...
 
 Tests that need MuseScore are skipped when it isn't installed.
+
+## Working on the code with Claude
+
+Claude reads and changes the Go code through
+[go-refactor-mcp](https://github.com/tychofreeman/go-refactor-mcp).
+`CLAUDE.md` asks for it, `.mcp.json` starts the server, and hooks in
+`.claude/settings.json` refuse direct reads and edits of `.go` files. The
+scripts in `tools/gorefactor` install what's missing the first time. That can
+take a few minutes, so if the server doesn't connect at first, reconnect it
+with `/mcp`. The scripts need Bash, so on Windows use WSL.
+
+Cloud threads in a claude.ai project
+[load `CLAUDE.md` but not a repository's hooks or MCP servers](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories).
+There, Claude runs the same tools as commands, and the hooks come from a plugin
+on your claude.ai account. To add it, open
+[Customize > Plugins](https://claude.ai/customize/plugins), add
+`tychofreeman/music-notation-mcp` as a marketplace, and turn on
+`gorefactor-guards`. It does nothing outside cloud threads that have this
+repository.
