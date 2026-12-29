@@ -461,10 +461,13 @@ func (w *partWriter) noteElement(n *plannedNote, p *plannedPitch, index int, who
 	if p != nil && p.accidental != nil {
 		w.leaf("accidental", accidentalNames[*p.accidental])
 	}
-	if n.Triplet {
+	if n.Tuplet != (Tuplet{}) {
 		w.open("time-modification")
-		w.number("actual-notes", 3)
-		w.number("normal-notes", 2)
+		w.number("actual-notes", n.Tuplet.Actual)
+		w.number("normal-notes", n.Tuplet.Normal)
+		if n.tupletUnit != n.NoteType {
+			w.leaf("normal-type", n.tupletUnit)
+		}
 		w.close()
 	}
 	if p != nil && p.Drum != "" {

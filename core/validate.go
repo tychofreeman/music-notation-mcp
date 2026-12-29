@@ -442,6 +442,11 @@ func readStaff(s *Staff, measures []Measure, drums bool, found *problems) {
 	states := map[int]*voiceState{} // by voice number
 	for i, raw := range s.raw {
 		number, where := i+1, fmt.Sprintf("%s, measure %d", s.where, i+1)
+		if _, skip := raw.(unreadable); skip {
+			s.Measures = append(s.Measures, [][]Event{{{WholeMeasure: true}}})
+			clear(states)
+			continue
+		}
 		var voices [][]Event
 		if text, ok := raw.(string); ok {
 			var wrong []string
@@ -533,7 +538,10 @@ func (s *voiceState) check(events []Event, want Ticks, number int, where string,
 		found.add("%s: has %s quarter-note beats, needs %s (%s over)", where, got, want, got-want)
 	}
 
-	var run Ticks // length of the triplet notes since the last complete group
+	_, incomplete := groupTuplets(events)
+	for _, t := range incomplete {
+		found.add("%s: tuplet group is incomplete (%d in the time of %d)", where, t.Actual, t.Normal)
+	}
 	for _, e := range events {
 		if e.SlurOpen {
 			if s.slur > 0 {
@@ -549,12 +557,6 @@ func (s *voiceState) check(events []Event, want Ticks, number int, where string,
 		}
 		if e.Grace != "" {
 			continue
-		}
-		if e.Triplet {
-			run += e.Length
-		} else if !completesTriplet(run) {
-			found.add("%s: triplet group is incomplete", where)
-			run = 0
 		}
 		if s.tie > 0 && !slices.ContainsFunc(e.Pitches, func(p Pitch) bool { return slices.Contains(s.tiedFrom, p) }) {
 			found.add("%s: the tie from measure %d doesn't reach the same pitch", where, s.tie)
@@ -579,14 +581,7 @@ func (s *voiceState) check(events []Event, want Ticks, number int, where string,
 			s.hairpin = 0
 		}
 	}
-	if !completesTriplet(run) {
-		found.add("%s: triplet group is incomplete", where)
-	}
 }
-
-// completesTriplet reports whether triplet notes of this total length end on a
-// normal subdivision of the beat rather than a third of the way through one.
-func completesTriplet(run Ticks) bool { return run%9 == 0 }
 
 // String gives a length in quarter notes, such as 1.5.
 func (t Ticks) String() string {

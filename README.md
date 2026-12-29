@@ -1,7 +1,8 @@
 # musetool
 
 Creates MuseScore scores from a small JSON description, so Claude can write a
-score that you then open and edit in MuseScore. It works as an MCP server and as
+score that you then open and edit in MuseScore. Claude can also change notes in
+a score you already have, keeping the rest of the file as it is. It works as an MCP server and as
 a command line tool, both on the same core library.
 
 Tested with MuseScore 3.2.3. MuseScore 4 is untested.
@@ -36,6 +37,8 @@ Then ask for a score, such as "write a 16-bar waltz for cello and piano".
 | `score_format` | explains the score format to Claude |
 | `check_score` | lists every problem in a description, without writing a file |
 | `create_score` | writes a `.mscz` and returns pictures of its pages |
+| `read_score` | lists a score's parts, or gives the notes of one part as text |
+| `edit_score` | replaces measures of one part, and keeps everything else |
 | `view_score` | shows the pages of an existing score |
 | `export_score` | exports PDF, PNG, MIDI, MusicXML or audio |
 
@@ -47,6 +50,9 @@ use another folder.
     musetool check  examples/evening-study.json
     musetool create examples/evening-study.json -o study.mscz
     musetool render study.mscz -o study.pdf
+    musetool read   study.mscz
+    musetool read   study.mscz --part Cello --measures 5-8 > cello.json
+    musetool edit   study.mscz cello.json -o study-2.mscz
 
 Use `-` to read JSON from stdin.
 
@@ -56,14 +62,18 @@ No command or tool replaces an existing file unless told to, with `--force` or
 ## Score format
 
 See [format.md](core/format.md). It covers standard notation, tablature, drum
-sets and figured bass, and `examples` has a score for each.
+sets and figured bass, and `examples` has a score for each. It also explains
+editing.
 
 ## Code
 
 - `core` does all the work: `notation.go` reads a measure, `validate.go` checks a
   score, `plan.go` and `musicxml.go` write it, and `musescore.go` runs MuseScore.
   `tab.go`, `link.go` (keeps tablature in step with its standard staff),
-  `drums.go` and `figures.go` cover the rest.
+  `drums.go`, `figures.go` and `tuplet.go` cover the rest.
+- To edit, `mscx.go` opens the file, `staff.go` and `spans.go` read a staff,
+  `write.go` turns it into text, and `edit.go` checks the new text and has
+  MuseScore write those measures. `merge.go` puts them into the file.
 - `server` (MCP) and `cmd/musetool` (command line) are thin layers over it.
 
 The instrument table comes from music21; see

@@ -87,7 +87,7 @@ func TestToolsAndFormat(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"check_score", "create_score", "export_score", "score_format", "view_score"}; !slices.Equal(names, want) {
+	if want := ([]string{"check_score", "create_score", "edit_score", "export_score", "read_score", "score_format", "view_score"}); !slices.Equal(names, want) {
 		t.Errorf("got tools %q", names)
 	}
 	if text, _, failed := call(t, s, "score_format", args{}); failed || !strings.Contains(text, "pitch:duration") {
@@ -168,5 +168,35 @@ func TestOverwriteOnlyWhenAsked(t *testing.T) {
 	text, _, failed := call(t, s, "create_score", a)
 	if data, _ := os.ReadFile(mine); failed || !bytes.HasPrefix(data, []byte("PK")) {
 		t.Errorf("didn't replace the file: %s", text)
+	}
+}
+
+func TestReadAndEdit(t *testing.T) {
+	needsMuseScore(t)
+	s, _ := connect(t)
+	sax := args{"parts": []any{args{"name": "Baritone Saxophone", "clef": "treble", "measures": []string{"D3:w", "E3:w", "F3:w"}}}}
+	if text, _, failed := call(t, s, "create_score", args{"score": sax, "path": "sax.mscz"}); failed {
+		t.Fatal(text)
+	}
+	if text, _, failed := call(t, s, "read_score", args{"path": "sax.mscz"}); failed || !strings.Contains(text, "a sounding C4 is printed as A5") {
+		t.Errorf("read_score gave %q", text)
+	}
+	edit := args{"path": "sax.mscz", "part": "1", "first_measure": 1, "measures": []any{"C3:q E3:q D3:q G3:q", nil, "D3:w{>,!}"}, "output": "sax.mscz"}
+	if text, _, failed := call(t, s, "edit_score", edit); !failed || !strings.Contains(text, "already exists") {
+		t.Errorf("replaced the score without being asked: %q", text)
+	}
+	edit["overwrite"] = true
+	if text, _, failed := call(t, s, "edit_score", edit); failed || !strings.Contains(text, "Changed Baritone Saxophone in measures 1, 3") {
+		t.Errorf("edit_score gave %q", text)
+	}
+	text, _, failed := call(t, s, "read_score", args{"path": "sax.mscz", "first_measure": 1})
+	for _, want := range []string{`"C3:q E3:q D3:q G3:q"`, `"E3:w"`, `"D3:w{>,!}"`} {
+		if failed || !strings.Contains(text, want) {
+			t.Errorf("read_score doesn't give %s: %s", want, text)
+		}
+	}
+	edit["measures"] = []any{"D3:h", "E3:w E3:q"}
+	if text, _, failed := call(t, s, "edit_score", edit); !failed || !strings.Contains(text, "measure 1") || !strings.Contains(text, "measure 2") {
+		t.Errorf("edit_score doesn't give every problem: %q", text)
 	}
 }

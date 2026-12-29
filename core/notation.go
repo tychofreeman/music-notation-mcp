@@ -9,11 +9,12 @@ import (
 )
 
 // Ticks measure musical time exactly: every duration the format allows,
-// including dotted notes and triplets, is a whole number of them.
+// including dotted notes and tuplets, is a whole number of them.
 type Ticks int
 
 // Quarter is the length of a quarter note. It is also the MusicXML "divisions".
-const Quarter Ticks = 10080
+// A 32nd note with up to two dots can be divided by anything up to maxTuplet.
+const Quarter Ticks = 32 * 4 * 9 * 5 * 7 * 11 * 13
 
 const maxVoices = 4
 
@@ -41,8 +42,8 @@ type Event struct {
 
 	NoteType string // MusicXML name of the written note value, before dots
 	Dots     int
-	Triplet  bool
-	Tied     bool // tied to the next note
+	Tuplet   Tuplet // zero for a note of ordinary length
+	Tied     bool   // tied to the next note
 
 	SlurOpen, SlurClose bool
 	HairpinEnd          bool   // the open hairpin ends with this note
@@ -89,7 +90,7 @@ func tokenPattern(note string) *regexp.Regexp {
 	return regexp.MustCompile(
 		`^(\()?` + // 1: slur opens
 			`(\[[^\]]*\]|r|` + note + `)` + // 2: what sounds
-			`:([whqest])(\.{0,2})(/3)?` + // 3, 4, 5: note value, dots, triplet
+			`:([whqest])(\.{0,2})(/[0-9:]+[whqest]?)?` + // 3, 4, 5: note value, dots, tuplet
 			`(~)?` + // 6: tie
 			`(?:\{([^}]*)\})?` + // 7: markings
 			`(\))?` + // 8: slur closes
@@ -177,15 +178,16 @@ func parseVoice(text string, drums bool) ([]Event, error) {
 func parseEvent(m []string, drums bool) (Event, error) {
 	value := noteValues[m[3]]
 	ev := Event{
-		NoteType: value.name, Dots: len(m[4]), Triplet: m[5] != "", Tied: m[6] != "",
+		NoteType: value.name, Dots: len(m[4]), Tied: m[6] != "",
 		SlurOpen: m[1] != "", SlurClose: m[8] != "",
 	}
 	ev.Length = value.length * []Ticks{4, 6, 7}[ev.Dots] / 4
-	if ev.Triplet {
-		ev.Length = ev.Length * 2 / 3
-		if ev.Dots == 1 { // a dotted triplet note lasts exactly as long as a plain one
-			ev.Dots, ev.Triplet = 0, false
+	if m[5] != "" {
+		var err error
+		if ev.Tuplet, err = parseTuplet(m[5]); err != nil {
+			return ev, err
 		}
+		ev.Length = ev.Length * Ticks(ev.Tuplet.Normal) / Ticks(ev.Tuplet.Actual)
 	}
 
 	var names []string
@@ -241,7 +243,7 @@ func parseEvent(m []string, drums bool) (Event, error) {
 		case ev.isRest():
 			return ev, fmt.Errorf("a rest can't be a grace note")
 		case ev.Tied || m[4] != "" || m[5] != "":
-			return ev, fmt.Errorf("a grace note can't be tied, dotted or a triplet")
+			return ev, fmt.Errorf("a grace note can't be tied, dotted or in a tuplet")
 		case ev.Dynamic != "" || ev.Fermata || ev.Lyric != "" || ev.Text != "" ||
 			ev.Clef != "" || ev.Hairpin != "" || ev.HairpinEnd || ev.Figures != nil:
 			return ev, fmt.Errorf("a grace note takes only articulations and fingerings; " +

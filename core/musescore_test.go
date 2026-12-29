@@ -284,12 +284,17 @@ func TestNotesSurviveMuseScore(t *testing.T) {
 		"triplets":    cello(nil, "C3:q/3 D3:e/3 E3:s/3 F3:s/3 G3:e/3 A3:e/3 C3:e./3 D3:s/3 E3:e/3 r:q"),
 		"repeats": cello(fields{"changes": []any{fields{"measure": 1, "repeat_start": true},
 			fields{"measure": 2, "repeat_end": true}}}, "C3:w{lyric=la}", "D3:w{finger=4}"),
+		"tuplets": cello(nil, "C3:e/5 D3:e/5 E3:e/5 F3:e/5 G3:e/5 A3:q/3 G3:e/3 A3:e/3 G3:q/3",
+			"C3:s/6 D3:s/6 E3:s/6 F3:s/6 G3:s/6 A3:s/6 C3:s/7 D3:s/7 E3:s/7 F3:s/7 G3:s/7 A3:s/7 B3:s/7 C3:t/9 D3:t/9 E3:t/9 F3:t/9 G3:t/9 A3:t/9 B3:t/9 C4:t/9 D4:t/9 r:q",
+			"C3:q/3:2q D3:e/3:2q E3:e/3:2q F3:q/3:2q C3:q/3 D3:q/3 E3:q/3",
+			"C3:s/11 D3:s/11 E3:s/11 F3:s/11 G3:s/11 A3:s/11 B3:s/11 C3:e/11 D3:s/11 E3:s/11 C3:q./5 D3:e/5 [E3 G3]:e/5"),
+		"duplets": cello(fields{"time": "6/8"}, "C3:e/2 D3:e/2 E3:e/4 F3:e/4 G3:e/4 A3:e/4", "C3:e/5:3 D3:e/5:3 E3:e/5:3 F3:e/5:3 G3:e/5:3 C3:q."),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, back := throughMuseScore(t, description)
 			got, _, _ := readBack(back)
-			if want := described(t, description); !slices.Equal(got, want) {
+			if want := described(t, description); !sameSounds(got, want) {
 				t.Errorf("got  %v\nwant %v", got, want)
 			}
 		})
@@ -390,5 +395,15 @@ func TestNewNotationInMuseScore(t *testing.T) {
 		if !slices.Equal(pitches, []string{"55"}) {
 			t.Errorf("voice 1 of measure 5 has %q, want G3", pitches)
 		}
+	})
+}
+
+// sameSounds allows for MusicXML's rounding: MuseScore exports lengths in
+// 480ths of a quarter note, which few tuplets fit, so that starts can drift by
+// a few of them. A 32nd note is 60.
+func sameSounds(got, want []sound) bool {
+	close := func(a, b Ticks) bool { return max(a-b, b-a) <= 5*Quarter/480 }
+	return slices.EqualFunc(got, want, func(a, b sound) bool {
+		return a.staff == b.staff && a.midi == b.midi && close(a.start, b.start) && close(a.length, b.length)
 	})
 }

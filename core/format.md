@@ -34,6 +34,7 @@ Each measure is a string of `pitch:duration` tokens.
 | `w h q e s t` | whole, half, quarter, eighth, 16th, 32nd |
 | `q.` `q..` | dotted, double dotted |
 | `e/3` | triplet eighth |
+| `e/5` `s/6` `s/7:8` | other tuplets; see below |
 | `C4:h~` | tied to the next note |
 | `(C4:q D4:q)` | slur; may cross barlines |
 | `C4:q{up,mf}` | markings |
@@ -60,6 +61,22 @@ voice, or with the note marked `!`. For a hairpin on one note, write `C4:w{<,!}`
 Grace notes take no time, so they don't count towards the measure's beats. They
 accept only articulations and fingerings. To slur one to its main note, write
 `(D5:e{grace} C5:q)`.
+
+## Tuplets
+
+Put `/` and the number of notes after the duration of every note in the tuplet:
+`C4:e/5 D4:e/5 E4:e/5 F4:e/5 G4:e/5` is five eighths in the time of four.
+`q/3 e/3` works too, and rests can take part.
+
+From 2 to 15 notes take the usual time: 3 in the time of 2, 5 6 7 in the time of
+4, 9 to 15 in the time of 8, and for dotted beats as in 6/8, 2 and 4 in the time
+of 3, 8 in the time of 6. For another time, write it after a colon: `e/5:3` is
+five eighths in the time of three.
+
+Brackets are made as short as the notes allow: `q/3 e/3 e/3 q/3` gives two. To
+choose, name the note value being counted: `q/3:2q e/3:2q e/3:2q q/3:2q` is one
+bracket, three quarters in the time of two. A tuplet can't cross a barline or
+hold another tuplet.
 
 ## Tablature
 
@@ -98,7 +115,32 @@ it, or one of those alone for the third. `6+` is a raised 6, and `5/` a
 diminished 5. To change figures while the note lasts, put `-` between them:
 `G2:h{fig=6 4-5 3}` divides the note equally.
 
-Not supported yet: tuplets other than triplets, and grace notes after a note.
+Not supported yet: tuplets inside tuplets, and grace notes after a note.
+
+## Editing an existing score
+
+`read_score` (`musetool read`) gives measures of a part in the notation above,
+and `edit_score` (`musetool edit`) replaces them:
+
+```json
+{"part": "Sax", "first_measure": 5, "measures": ["C3:q E3:q D3:q G3:q", null, "D3:w"]}
+```
+
+- Notes are at sounding pitch, also for a saxophone or clarinet. Reading and
+  editing both say how the printed pitch differs.
+- `null` leaves a measure as it is. Reading gives `null`, and the reason under
+  `not_shown`, for a measure that this notation can't write.
+- A measure's new text replaces everything the notation can express, including
+  dynamics and lyrics, so keep what should stay. What it can't express, such as
+  chord symbols and rehearsal marks, stays where it was. Something attached to a
+  note, such as a tremolo, goes only if that note goes.
+- A tie, slur or hairpin can run into measures outside the edit only if those
+  fit. If they don't, edit both measures together.
+- For a piano, add `"staff": 1` or `2`.
+
+Not supported yet: adding or removing measures, tablature and its linked staff,
+parts that change instrument midway, and scores with separate parts (File >
+Parts).
 
 ## Example
 

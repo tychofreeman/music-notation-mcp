@@ -266,7 +266,7 @@ func tabStaff(s *Staff, t Tuning) *Staff {
 			var notes []Event
 			for _, e := range events {
 				notes = append(notes, Event{Pitches: e.Pitches, Length: e.Length, WholeMeasure: e.WholeMeasure,
-					NoteType: e.NoteType, Dots: e.Dots, Triplet: e.Triplet, Tied: e.Tied, Grace: e.Grace, Strings: e.Strings})
+					NoteType: e.NoteType, Dots: e.Dots, Tuplet: e.Tuplet, Tied: e.Tied, Grace: e.Grace, Strings: e.Strings})
 			}
 			copied = append(copied, notes)
 		}

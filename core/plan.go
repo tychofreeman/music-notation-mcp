@@ -11,7 +11,8 @@ type plannedNote struct {
 	start, length Ticks // within the measure
 	written       []plannedPitch
 	slur          string // "start", "stop" or empty
-	tuplet        string // "start", "stop" or empty
+	tuplet        string // "start", "stop" or empty // "start", "stop" or empty
+	tupletUnit    string // MusicXML name of the note value its tuplet counts
 	hairpinStops  bool   // the open hairpin ends just after this note
 }
 
@@ -93,39 +94,14 @@ func (v *voicePlan) measure(events []Event, length Ticks) []*plannedNote {
 		at += e.Length
 		v.last = n
 	}
-	groupTriplets(notes)
+	groups, _ := groupTuplets(events)
+	for _, g := range groups {
+		notes[g.first].tuplet, notes[g.last].tuplet = "start", "stop"
+		for _, n := range notes[g.first : g.last+1] {
+			n.tupletUnit = noteValues[g.unit].name
+		}
+	}
 	return notes
-}
-
-// groupTriplets marks where each triplet bracket starts and stops. A group is
-// as long as three of its first note, or longer if that would end off the beat.
-func groupTriplets(notes []*plannedNote) {
-	var first, last *plannedNote
-	var run Ticks
-	stop := func() {
-		if last != nil && last != first {
-			first.tuplet, last.tuplet = "start", "stop"
-		}
-		first, last, run = nil, nil, 0
-	}
-	for _, n := range notes {
-		if n.Grace != "" {
-			continue
-		}
-		if !n.Triplet {
-			stop()
-			continue
-		}
-		if first == nil {
-			first = n
-		}
-		last = n
-		run += n.length
-		if run >= 3*first.length && completesTriplet(run) {
-			stop()
-		}
-	}
-	stop()
 }
 
 // writtenKey is the key signature a transposing instrument reads.

@@ -17,10 +17,12 @@ import (
 
 const maxPages = 4 // preview images returned by one call
 
-const instructions = "Creates MuseScore files from a JSON score description. Call score_format before " +
-	"writing your first score. create_score validates the whole score, reports every " +
+const instructions = "Creates and edits MuseScore files. To create one, write a JSON score description: call " +
+	"score_format first. create_score validates the whole score, reports every " +
 	"problem at once, and returns a picture of the result: look at it before saying the " +
-	"score is done. Once the user has edited a score in MuseScore, that file is the " +
+	"score is done. To change notes in an existing score, use read_score and then edit_score, which " +
+	"keep everything else in the file; never create the score again. Notes are always at sounding pitch, also " +
+	"for transposing instruments such as saxophones. A score that the user has edited in MuseScore is the " +
 	"master copy, so never set overwrite unless the user asked for it to be replaced."
 
 type formatInput struct{}
@@ -48,7 +50,7 @@ type exportInput struct {
 
 // New returns the MCP server with all its tools.
 func New() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.3.0"},
+	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.4.0"},
 		&mcp.ServerOptions{Instructions: instructions})
 	addTool(s, "score_format", true,
 		"How to write a score description: fields, note syntax, and an example. Read this before writing a score.",
@@ -67,6 +69,16 @@ func New() *mcp.Server {
 		"Export a score. The output's extension picks the format: .pdf, .png, .svg, "+
 			".mid, .mp3, .wav, .musicxml or .mscz. PNG and SVG make one file per page.",
 		exportScore)
+	addTool(s, "read_score", true,
+		"Read an existing .mscz score. Without a part, lists the parts, keys and times. With a part, gives its "+
+			"measures in the notation that score_format explains, at sounding pitch, and says what the notation leaves out.",
+		readScore)
+	addTool(s, "edit_score", false,
+		"Replace whole measures of one part in an existing .mscz score, and keep everything else in the file. "+
+			"Read the measures with read_score first: markings that aren't in the new text are removed. "+
+			"Writes a new file, or the score itself if output is the same path and overwrite is true. "+
+			"Reports every problem at once, and then writes nothing. Look at the result with view_score.",
+		editScore)
 	return s
 }
 
@@ -193,4 +205,60 @@ func expandHome(path string) (string, error) {
 	}
 	home, err := os.UserHomeDir()
 	return filepath.Join(home, rest), err
+}
+
+type readInput struct {
+	Path  string `json:"path" jsonschema:"File path. A bare name such as 'waltz.mscz' is looked up in the user's MuseScore scores folder."`
+	Part  string `json:"part,omitempty" jsonschema:"Name or number of the part to read. Leave out for an overview of the score."`
+	Staff int    `json:"staff,omitempty" jsonschema:"Which staff, from 1 at the top. Only for a part with several, such as a piano."`
+	First int    `json:"first_measure,omitempty" jsonschema:"Defaults to the first. Measures count from 1 and include a pickup."`
+	Last  int    `json:"last_measure,omitempty" jsonschema:"Defaults to the last."`
+}
+
+type editInput struct {
+	Path      string    `json:"path" jsonschema:"The score to edit. A bare name is looked up in the user's MuseScore scores folder."`
+	Part      string    `json:"part" jsonschema:"Name or number of the part to change."`
+	Staff     int       `json:"staff,omitempty" jsonschema:"Which staff, from 1 at the top. Only for a part with several, such as a piano."`
+	First     int       `json:"first_measure" jsonschema:"The measure that the first of the new ones replaces. Measures count from 1 and include a pickup."`
+	Measures  []*string `json:"measures" jsonschema:"The new measures, one string each, in the notation of score_format and at sounding pitch. null leaves a measure as it is."`
+	Output    string    `json:"output" jsonschema:"File to write. A bare name goes in the user's MuseScore scores folder."`
+	Overwrite bool      `json:"overwrite,omitempty" jsonschema:"Replace an existing file, such as the score itself. Only when the user asked for that."`
+}
+
+func readScore(in readInput) ([]mcp.Content, error) {
+	path, err := resolve(in.Path)
+	if err != nil {
+		return nil, err
+	}
+	var found any
+	if in.Part == "" && in.Staff == 0 && in.First == 0 && in.Last == 0 {
+		found, err = core.Describe(path)
+	} else {
+		found, err = core.ReadPart(path, in.Part, in.Staff, in.First, in.Last)
+	}
+	if err != nil {
+		return nil, err
+	}
+	written, err := core.JSON(found)
+	return text(written), err
+}
+
+func editScore(in editInput) ([]mcp.Content, error) {
+	path, err := resolve(in.Path)
+	if err != nil {
+		return nil, err
+	}
+	output, err := resolve(in.Output)
+	if err != nil {
+		return nil, err
+	}
+	edit, err := json.Marshal(core.PartText{Part: in.Part, Staff: in.Staff, First: in.First, Measures: in.Measures})
+	if err != nil {
+		return nil, err
+	}
+	result, err := core.EditPart(path, edit, output, in.Overwrite)
+	if err != nil {
+		return nil, err
+	}
+	return text(result.Summary()), nil
 }
