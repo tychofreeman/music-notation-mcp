@@ -258,7 +258,7 @@ func Create(description []byte, out string, force bool) error {
 	if err := os.WriteFile(xml, score.MusicXML(), 0o600); err != nil {
 		return err
 	}
-	ready, err := score.link(xml)
+	ready, err := score.finish(xml)
 	if err != nil {
 		return err
 	}
@@ -266,35 +266,71 @@ func Create(description []byte, out string, force bool) error {
 	return err
 }
 
-// link has MuseScore read a MusicXML file, then links each standard staff to
-// its tablature. It returns the file to go on with: the same one if there is
-// nothing to link.
-func (s *Score) link(xml string) (string, error) {
-	var mains []int
-	staff := 1
-	for _, p := range s.Parts {
-		if p.Linked {
-			mains = append(mains, staff)
-		}
-		staff += len(p.Staves)
-	}
-	if mains == nil {
+// finish does what MusicXML has no way to ask for: it puts notes on the
+// strings chosen for them, and links each standard staff to its tablature, so
+// that changing a note in one changes it in the other. It returns the file to
+// go on with: the same one if there is no tablature.
+func (s *Score) finish(xml string) (string, error) {
+	if !slices.ContainsFunc(s.Parts, func(p Part) bool { return p.hasTab }) {
 		return xml, nil
 	}
-	path := filepath.Join(filepath.Dir(xml), "unlinked.mscx")
+	path := filepath.Join(filepath.Dir(xml), "unfinished.mscx")
 	if _, err := Convert(xml, path, false); err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(path)
+	f, err := openScore(path)
 	if err != nil {
 		return "", err
 	}
-	mscx := string(data)
-	for _, main := range mains {
-		if mscx, err = linkStaves(mscx, main); err != nil {
+	parts := f.parts()
+	if len(parts) != len(s.Parts) {
+		return "", scoreErrorf("MuseScore made %d parts out of %d", len(parts), len(s.Parts))
+	}
+	var changes []change
+	for i, p := range s.Parts {
+		for j, staff := range p.Staves {
+			if staff.Tab == nil {
+				continue
+			}
+			music, err := f.readMusic(parts[i], j+1)
+			if err != nil {
+				return "", err
+			}
+			changes = append(changes, music.putOnStrings(staff)...)
+		}
+		if p.Linked {
+			main, tab := parts[i].staves[0], parts[i].staves[1]
+			for _, pair := range [][2]*node{{main, tab}, {tab, main}} {
+				at := pair[0].start + strings.Index(f.raw(pair[0]), ">") + 1
+				changes = append(changes, change{at, at, "<linkedTo>" + pair[1].attr("id") + "</linkedTo>"})
+			}
+		}
+	}
+	if f, err = f.changed(changes); err != nil {
+		return "", err
+	}
+	for i, p := range s.Parts {
+		if !p.Linked {
+			continue
+		}
+		copies, err := f.copies(f.parts()[i], 1)
+		if err != nil {
+			return "", err
+		}
+		measures := map[int]bool{}
+		for j, m := range copies[0].old.measures {
+			if m.notes() != copies[1].old.measures[j].notes() {
+				return "", scoreErrorf("couldn't link the tablature: MuseScore read its notes differently from the standard staff")
+			}
+			measures[j] = true
+		}
+		if f, err = f.joinCopies(copies, measures); err != nil {
 			return "", err
 		}
 	}
+	if f, err = f.writeLinks(); err != nil {
+		return "", err
+	}
 	path = filepath.Join(filepath.Dir(xml), "score.mscx")
-	return path, os.WriteFile(path, []byte(mscx), 0o600)
+	return path, os.WriteFile(path, f.mscx, 0o600)
 }

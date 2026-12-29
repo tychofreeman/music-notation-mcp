@@ -63,11 +63,10 @@ func Describe(path string) (*Overview, error) {
 		return nil, scoreErrorf("%s has no parts", path)
 	}
 	top := f.parts()[0]
-	music, err := f.music(top, 1)
+	s, err := f.readMusic(top, 1)
 	if err != nil {
 		return nil, err
 	}
-	s := f.readMusic(top, music)
 	o.Measures = len(s.measures)
 	for i, m := range s.measures {
 		now := Setting{Measure: m.number}
@@ -159,13 +158,21 @@ func (f *scoreFile) staff(part string, staff *int) (*scorePart, *staffMusic, err
 		}
 		*staff = 1
 	}
-	music, err := f.music(p, *staff)
+	s, err := f.readMusic(p, *staff)
 	if err != nil {
 		return nil, nil, err
 	}
-	s := f.readMusic(p, music)
 	if len(s.measures) == 0 {
 		return nil, nil, scoreErrorf("%s has no measures", p.name)
+	}
+	copies, err := f.copies(p, *staff)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range copies {
+		if c.old.tab && c.score == 0 && !s.tab {
+			s.takeStrings(c.old)
+		}
 	}
 	return p, s, nil
 }

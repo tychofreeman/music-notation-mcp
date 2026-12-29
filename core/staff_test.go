@@ -27,11 +27,10 @@ func staffTexts(t *testing.T, f *scoreFile, part string, staff int) (*staffMusic
 	if err != nil {
 		t.Fatal(err)
 	}
-	music, err := f.music(p, staff)
+	s, err := f.readMusic(p, staff)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := f.readMusic(p, music)
 	var texts []string
 	for _, m := range s.measures {
 		text := m.text()

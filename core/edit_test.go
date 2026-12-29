@@ -380,25 +380,25 @@ func TestEditOddMeasures(t *testing.T) {
 
 func TestEditRefusesWhatItWouldBreak(t *testing.T) {
 	needsMuseScore(t)
-	guitar := describe(fields{"parts": []any{fields{"name": "Guitar", "tab": "linked", "measures": []string{"E3:w"}}}})
-	path := filepath.Join(t.TempDir(), "guitar.mscz")
-	if err := Create(guitar, path, false); err != nil {
-		t.Fatal(err)
-	}
-	if read, err := ReadPart(path, "Guitar", 1, 0, 0); err != nil || *read.Measures[0] != "E3:w" {
-		t.Errorf("read %+v, %v", read, err)
-	}
-	out := filepath.Join(t.TempDir(), "out.mscz")
-	edit := describe(fields{"part": "Guitar", "staff": 1, "first_measure": 1, "measures": []string{"F3:w"}})
-	if _, err := EditPart(path, edit, out, false); err == nil || !strings.Contains(err.Error(), "linked") {
-		t.Errorf("got %v", err)
-	}
-	mscx := strings.Replace(mscxOf(t, resaved(t, duet("D3:w"))), "</Score>", "<Score><name>Sax</name></Score></Score>", 1)
-	parts := filepath.Join(t.TempDir(), "parts.mscx")
-	if err := os.WriteFile(parts, []byte(mscx), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := EditPart(parts, editText("Sax", 1, "E3:w"), filepath.Join(t.TempDir(), "o.mscx"), false); err == nil || !strings.Contains(err.Error(), "File > Parts") {
-		t.Errorf("got %v", err)
+	tablature := describe(fields{"part": "Guitar", "staff": 2, "first_measure": 1, "measures": []string{"F3:w"}})
+	outOfStep := mscxOf(t, partsFile)
+	name := strings.Index(outOfStep, "<name>Sax</name>")
+	last := strings.LastIndex(outOfStep[:name], "<pitch>62</pitch>")
+	outOfStep = outOfStep[:last] + "<pitch>74</pitch>" + outOfStep[last+len("<pitch>62</pitch>"):]
+	for name, c := range map[string]struct {
+		mscx string
+		edit []byte
+		want string
+	}{
+		"tablature that follows a staff": {mscxOf(t, partsFile), tablature, "Edit that one instead"},
+		"a part that isn't in step":      {outOfStep, editText("Sax", 12, "G4:h."), `the separate part "Sax"`},
+	} {
+		path := filepath.Join(t.TempDir(), "score.mscx")
+		if err := os.WriteFile(path, []byte(c.mscx), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := EditPart(path, c.edit, filepath.Join(t.TempDir(), "out.mscx"), false); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v", name, err)
+		}
 	}
 }
