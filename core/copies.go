@@ -283,48 +283,23 @@ func convertCopies(copies []*staffCopy, info []Measure) error {
 // sameAs compares a measure with what it should be, whether or not a string is
 // named for a note that would be on it anyway.
 func (m *measureMusic) sameAs(want [][]Event) bool {
-	var voices [][]Event
-	for _, v := range m.voices {
-		var events []Event
-		for _, e := range v.events() {
-			plain := *e
-			plain.StringChoice = nil
-			events = append(events, plain)
-		}
-		if events != nil {
-			voices = append(voices, events)
-		}
-	}
-	return formatMeasure(voices) == formatMeasure(want) &&
-		(m.strings() == nil || slices.Equal(m.strings(), stringsOf(want)))
+	voices := m.eachEvent(func(e *Event) Event {
+		plain := *e
+		plain.StringChoice = nil
+		return plain
+	})
+	strings := stringsOf(voices)
+	return formatMeasure(voices) == formatMeasure(want) && (strings == nil || slices.Equal(strings, stringsOf(want)))
 }
 
 // notes writes a measure without markings.
 func (m *measureMusic) notes() string {
-	var voices [][]Event
-	for _, v := range m.voices {
-		var events []Event
-		for _, e := range v.events() {
-			events = append(events, e.only(nil))
-		}
-		if events != nil {
-			voices = append(voices, events)
-		}
-	}
-	return formatMeasure(voices)
+	return formatMeasure(m.eachEvent(func(e *Event) Event { return e.only(nil) }))
 }
 
 // strings lists the notes of a measure of tablature with their strings.
 func (m *measureMusic) strings() []string {
-	var voices [][]Event
-	for _, v := range m.voices {
-		var events []Event
-		for _, e := range v.events() {
-			events = append(events, *e)
-		}
-		voices = append(voices, events)
-	}
-	return stringsOf(voices)
+	return stringsOf(m.eachEvent(func(e *Event) Event { return *e }))
 }
 
 func stringsOf(voices [][]Event) []string {

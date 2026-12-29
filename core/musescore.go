@@ -324,7 +324,7 @@ func (s *Score) finish(xml string) (string, error) {
 			}
 			measures[j] = true
 		}
-		if f, err = f.joinCopies(copies, measures); err != nil {
+		if f, err = f.joinCopies([][]*staffCopy{copies}, measures); err != nil {
 			return "", err
 		}
 	}

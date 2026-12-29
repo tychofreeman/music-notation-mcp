@@ -137,10 +137,22 @@ and `edit_score` (`musetool edit`) replaces them:
 - A tie, slur or hairpin can run into measures outside the edit only if those
   fit. If they don't, edit both measures together.
 - For a piano, add `"staff": 1` or `2`.
+- For tablature with a standard staff, edit the standard staff, and the
+  tablature follows. For tablature alone, edit that. Reading adds `string=` only
+  where a note isn't on the string that would be chosen for it. Keep it, or the
+  note moves to that string.
+- Separate parts (File > Parts in MuseScore) follow every edit, and stay linked
+  to the score.
 
-Not supported yet: adding or removing measures, tablature and its linked staff,
-parts that change instrument midway, and scores with separate parts (File >
-Parts).
+`add_measures` (`musetool add-measures`) puts empty measures into every part,
+after a given measure or, for 0, at the start. They have the time and key in
+force there. Then `edit_score` can fill them. `remove_measures` (`musetool
+remove-measures`) takes measures out of every part. The key, time, clef and tempo
+they set stay in force. Slurs, hairpins and endings grow and shrink with the
+score. A tie that no longer reaches its note goes, and so does a slur that loses
+one of its ends. Both tools say what went.
+
+Not supported yet: parts that change instrument midway.
 
 ## Example
 

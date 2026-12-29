@@ -246,22 +246,24 @@ func (f *scoreFile) writeLinks() (*scoreFile, error) {
 }
 
 // joinCopies links what the copies of a staff have in common in some measures,
-// from 0, where it isn't linked yet.
-func (f *scoreFile) joinCopies(copies []*staffCopy, measures map[int]bool) (*scoreFile, error) {
+// from 0, where it isn't linked yet. It does so for each group of copies.
+func (f *scoreFile) joinCopies(groups [][]*staffCopy, measures map[int]bool) (*scoreFile, error) {
 	j := &joiner{ids: map[*node]int{}}
 	if err := f.elements(func(e scoreElement) { j.last = max(j.last, e.number("lid")) }); err != nil {
 		return nil, err
 	}
-	for _, c := range copies[1:] {
-		if j.kinds = linkedKinds; c.score > 0 {
-			j.kinds = append(slices.Clone(linkedKinds), ownKinds...)
-		}
-		for i := range measures {
-			a, b := copies[0].old.measures[i], c.old.measures[i]
-			for v := range min(len(a.voices), len(b.voices)) {
-				theirs := b.voices[v].byTime()
-				for at, nodes := range a.voices[v].byTime() {
-					j.join(nodes, theirs[at])
+	for _, copies := range groups {
+		for _, c := range copies[1:] {
+			if j.kinds = linkedKinds; c.score > 0 {
+				j.kinds = append(slices.Clone(linkedKinds), ownKinds...)
+			}
+			for i := range measures {
+				a, b := copies[0].old.measures[i], c.old.measures[i]
+				for v := range min(len(a.voices), len(b.voices)) {
+					theirs := b.voices[v].byTime()
+					for at, nodes := range a.voices[v].byTime() {
+						j.join(nodes, theirs[at])
+					}
 				}
 			}
 		}

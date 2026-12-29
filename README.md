@@ -2,8 +2,9 @@
 
 Creates MuseScore scores from a small JSON description, so Claude can write a
 score that you then open and edit in MuseScore. Claude can also change notes in
-a score you already have, keeping the rest of the file as it is. It works as an MCP server and as
-a command line tool, both on the same core library.
+a score you already have, or add and remove measures, keeping the rest of the
+file as it is. It works as an MCP server and as a command line tool, both on the
+same core library.
 
 Tested with MuseScore 3.2.3. MuseScore 4 is untested.
 
@@ -39,6 +40,8 @@ Then ask for a score, such as "write a 16-bar waltz for cello and piano".
 | `create_score` | writes a `.mscz` and returns pictures of its pages |
 | `read_score` | lists a score's parts, or gives the notes of one part as text |
 | `edit_score` | replaces measures of one part, and keeps everything else |
+| `add_measures` | adds empty measures to every part |
+| `remove_measures` | removes measures from every part |
 | `view_score` | shows the pages of an existing score |
 | `export_score` | exports PDF, PNG, MIDI, MusicXML or audio |
 
@@ -53,6 +56,8 @@ use another folder.
     musetool read   study.mscz
     musetool read   study.mscz --part Cello --measures 5-8 > cello.json
     musetool edit   study.mscz cello.json -o study-2.mscz
+    musetool add-measures    study.mscz --after 8 --count 4 -o study-3.mscz
+    musetool remove-measures study.mscz --measures 5-8 -o study-4.mscz
 
 Use `-` to read JSON from stdin.
 
@@ -69,11 +74,14 @@ editing.
 
 - `core` does all the work: `notation.go` reads a measure, `validate.go` checks a
   score, `plan.go` and `musicxml.go` write it, and `musescore.go` runs MuseScore.
-  `tab.go`, `link.go` (keeps tablature in step with its standard staff),
-  `drums.go`, `figures.go` and `tuplet.go` cover the rest.
+  `tab.go`, `drums.go`, `figures.go` and `tuplet.go` cover the rest.
 - To edit, `mscx.go` opens the file, `staff.go` and `spans.go` read a staff,
   `write.go` turns it into text, and `edit.go` checks the new text and has
   MuseScore write those measures. `merge.go` puts them into the file.
+  `measures.go` adds and removes measures.
+- `copies.go` finds the other places that show the same staff, which are linked
+  tablature and separate parts, and `links.go` keeps MuseScore's links between
+  them right.
 - `server` (MCP) and `cmd/musetool` (command line) are thin layers over it.
 
 The instrument table comes from music21; see

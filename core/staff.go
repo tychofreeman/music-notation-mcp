@@ -42,6 +42,7 @@ type measureMusic struct {
 type voiceMusic struct {
 	node   *node // nil if the file has nothing for this voice
 	pieces []*piece
+	end    Ticks // where the file has got to after the last piece
 }
 
 // piece is an element of a voice, or a gap where rests were deleted.
@@ -272,6 +273,7 @@ func (s *staffMusic) readVoice(m *measureMusic, n *node) *voiceMusic {
 		}
 	}
 	if len(v.events()) > 0 {
+		v.end = at
 		if filled < m.length {
 			fill(m.length)
 		} else if filled > m.length {
@@ -529,17 +531,23 @@ func (m *measureMusic) check(drums bool) {
 // text returns the measure in the notation, which can't express one with
 // trouble.
 func (m *measureMusic) text() string {
+	return formatMeasure(m.eachEvent(func(e *Event) Event { return *e }))
+}
+
+// eachEvent returns the voices that have anything in them, with a changed copy
+// of every note and rest.
+func (m *measureMusic) eachEvent(change func(e *Event) Event) [][]Event {
 	var voices [][]Event
 	for _, v := range m.voices {
 		var events []Event
 		for _, e := range v.events() {
-			events = append(events, *e)
+			events = append(events, change(e))
 		}
 		if events != nil {
 			voices = append(voices, events)
 		}
 	}
-	return formatMeasure(voices)
+	return voices
 }
 
 // notShown lists what is in a measure but not in its text.

@@ -163,7 +163,7 @@ func (f *scoreFile) edit(data []byte) (*scoreFile, *EditResult, error) {
 			return nil, nil, err
 		}
 	}
-	if edited, err = edited.joinCopies(now, rebuilt); err != nil {
+	if edited, err = edited.joinCopies([][]*staffCopy{now}, rebuilt); err != nil {
 		return nil, nil, err
 	}
 	p, after, err := edited.staff(fmt.Sprint(p.number), &request.staff)

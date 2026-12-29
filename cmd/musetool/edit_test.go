@@ -46,3 +46,23 @@ func TestReadUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestMeasures(t *testing.T) {
+	const score = "../../core/testdata/parts.mscz"
+	out := filepath.Join(t.TempDir(), "out.mscz")
+	for command, want := range map[string]string{
+		"read " + score: `"tablature": "staff 2, which follows staff 1"`,
+		"add-measures " + score + " --after 0 --count 2 --force -o " + out: "Added measures 1 to 2 in every part. The score now has 14",
+		"remove-measures " + score + " --measures 10 --force -o " + out:    "These are gone too:\n  rehearsal mark B",
+	} {
+		var text bytes.Buffer
+		if err := run(strings.Fields(command), nil, &text); err != nil || !strings.Contains(text.String(), want) {
+			t.Errorf("%s gave %s, %v", command, text.String(), err)
+		}
+	}
+	for _, args := range []string{"add-measures a -o b", "add-measures a --after 1", "remove-measures a -o b", "remove-measures a --measures x -o b"} {
+		if err := run(strings.Fields(args), nil, &bytes.Buffer{}); !errors.As(err, &usageError{}) {
+			t.Errorf("%q: got %v", args, err)
+		}
+	}
+}

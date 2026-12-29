@@ -27,6 +27,10 @@ const usage = `musetool creates and edits MuseScore scores.
                                          write a part's measures as JSON
   musetool edit SCORE EDIT -o OUT [--force]
                                          replace measures of a part
+  musetool add-measures SCORE --after N [--count N] -o OUT [--force]
+                                         add empty measures to every part
+  musetool remove-measures SCORE --measures 5-8 -o OUT [--force]
+                                         remove measures from every part
   musetool mcp                           run the MCP server over stdin and stdout
   musetool mcp-config                    print the settings that connect Claude to musetool
 
@@ -111,6 +115,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(stdout, result.Summary())
+	case "add-measures":
+		return addMeasures(args, stdout)
+	case "remove-measures":
+		return removeMeasures(args, stdout)
 	case "mcp":
 		return server.Run(context.Background())
 	case "mcp-config":
@@ -198,11 +206,14 @@ func parseArgs(args []string, want int, define func(*flag.FlagSet)) ([]string, e
 }
 
 // parseOutputArgs is parseArgs for a command that writes a file.
-func parseOutputArgs(args []string, want int) (in []string, out string, force bool, err error) {
+func parseOutputArgs(args []string, want int, more ...func(*flag.FlagSet)) (in []string, out string, force bool, err error) {
 	in, err = parseArgs(args, want, func(flags *flag.FlagSet) {
 		flags.StringVar(&out, "o", "", "")
 		flags.StringVar(&out, "out", "", "")
 		flags.BoolVar(&force, "force", false, "")
+		for _, define := range more {
+			define(flags)
+		}
 	})
 	if err == nil && out == "" {
 		err = usageError{errors.New("say where to write with -o")}
@@ -231,4 +242,47 @@ func printConfig(stdout io.Writer) error {
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	return e.Encode(config)
+}
+
+func addMeasures(args []string, stdout io.Writer) error {
+	var after, count int
+	in, out, force, err := parseOutputArgs(args, 1, func(flags *flag.FlagSet) {
+		flags.IntVar(&after, "after", -1, "")
+		flags.IntVar(&count, "count", 1, "")
+	})
+	if err != nil {
+		return err
+	}
+	if after < 0 {
+		return usageError{errors.New("say after which measure with --after (0 for the start)")}
+	}
+	result, err := core.AddMeasures(in[0], after, count, out, force)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, result.Summary())
+	return nil
+}
+
+func removeMeasures(args []string, stdout io.Writer) error {
+	var measures string
+	in, out, force, err := parseOutputArgs(args, 1, func(flags *flag.FlagSet) {
+		flags.StringVar(&measures, "measures", "", "")
+	})
+	if err != nil {
+		return err
+	}
+	if measures == "" {
+		return usageError{errors.New("say which measures with --measures, such as 5 or 5-8")}
+	}
+	first, last, err := parseRange(measures)
+	if err != nil {
+		return err
+	}
+	result, err := core.RemoveMeasures(in[0], first, last, out, force)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, result.Summary())
+	return nil
 }

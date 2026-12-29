@@ -21,7 +21,9 @@ const instructions = "Creates and edits MuseScore files. To create one, write a 
 	"score_format first. create_score validates the whole score, reports every " +
 	"problem at once, and returns a picture of the result: look at it before saying the " +
 	"score is done. To change notes in an existing score, use read_score and then edit_score, which " +
-	"keep everything else in the file; never create the score again. Notes are always at sounding pitch, also " +
+	"keep everything else in the file; never create the score again. To make it longer or shorter, use " +
+	"add_measures and remove_measures. Linked tablature and separate parts follow every change. " +
+	"Notes are always at sounding pitch, also " +
 	"for transposing instruments such as saxophones. A score that the user has edited in MuseScore is the " +
 	"master copy, so never set overwrite unless the user asked for it to be replaced."
 
@@ -50,7 +52,7 @@ type exportInput struct {
 
 // New returns the MCP server with all its tools.
 func New() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.4.0"},
+	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.5.0"},
 		&mcp.ServerOptions{Instructions: instructions})
 	addTool(s, "score_format", true,
 		"How to write a score description: fields, note syntax, and an example. Read this before writing a score.",
@@ -79,6 +81,14 @@ func New() *mcp.Server {
 			"Writes a new file, or the score itself if output is the same path and overwrite is true. "+
 			"Reports every problem at once, and then writes nothing. Look at the result with view_score.",
 		editScore)
+	addTool(s, "add_measures", false,
+		"Add empty measures to every part of an existing .mscz score, after a given measure. Fill them with edit_score. "+
+			"Ties across that place are removed and reported; slurs, hairpins and endings grow with the score.",
+		addMeasures)
+	addTool(s, "remove_measures", false,
+		"Remove measures from every part of an existing .mscz score. The key, time, clef and tempo in force stay. "+
+			"Reports what else went with them, such as repeats and rehearsal marks.",
+		removeMeasures)
 	return s
 }
 
@@ -257,6 +267,49 @@ func editScore(in editInput) ([]mcp.Content, error) {
 		return nil, err
 	}
 	result, err := core.EditPart(path, edit, output, in.Overwrite)
+	if err != nil {
+		return nil, err
+	}
+	return text(result.Summary()), nil
+}
+
+type addInput struct {
+	Path      string `json:"path" jsonschema:"The score to change. A bare name is looked up in the user's MuseScore scores folder."`
+	After     int    `json:"after_measure" jsonschema:"The new measures come after this one. 0 puts them at the start. Measures count from 1 and include a pickup."`
+	Count     int    `json:"count" jsonschema:"How many measures to add."`
+	Output    string `json:"output" jsonschema:"File to write. A bare name goes in the user's MuseScore scores folder."`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Replace an existing file, such as the score itself. Only when the user asked for that."`
+}
+
+type removeInput struct {
+	Path      string `json:"path" jsonschema:"The score to change. A bare name is looked up in the user's MuseScore scores folder."`
+	First     int    `json:"first_measure" jsonschema:"The first measure to remove. Measures count from 1 and include a pickup."`
+	Last      int    `json:"last_measure" jsonschema:"The last measure to remove; the same as the first for only one."`
+	Output    string `json:"output" jsonschema:"File to write. A bare name goes in the user's MuseScore scores folder."`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Replace an existing file, such as the score itself. Only when the user asked for that."`
+}
+
+func addMeasures(in addInput) ([]mcp.Content, error) {
+	return changeMeasures(in.Path, in.Output, func(path, output string) (*core.MeasuresResult, error) {
+		return core.AddMeasures(path, in.After, in.Count, output, in.Overwrite)
+	})
+}
+
+func removeMeasures(in removeInput) ([]mcp.Content, error) {
+	return changeMeasures(in.Path, in.Output, func(path, output string) (*core.MeasuresResult, error) {
+		return core.RemoveMeasures(path, in.First, in.Last, output, in.Overwrite)
+	})
+}
+
+func changeMeasures(path, output string, change func(path, output string) (*core.MeasuresResult, error)) ([]mcp.Content, error) {
+	path, err := resolve(path)
+	if err != nil {
+		return nil, err
+	}
+	if output, err = resolve(output); err != nil {
+		return nil, err
+	}
+	result, err := change(path, output)
 	if err != nil {
 		return nil, err
 	}

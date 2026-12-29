@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,15 +49,7 @@ func checkCopies(t *testing.T, path string) {
 // links on its notes, chords, rests and ties.
 func notesOf(t *testing.T, c *staffCopy) (texts, links []string) {
 	for _, m := range c.old.measures {
-		var voices [][]Event
-		for _, v := range m.voices {
-			var events []Event
-			for _, e := range v.events() {
-				events = append(events, e.only(nil))
-			}
-			voices = append(voices, events)
-		}
-		texts = append(texts, formatMeasure(voices))
+		texts = append(texts, m.notes())
 	}
 	c.old.elements(func(n *node, measure, voice int, time Ticks) {
 		if slices.Contains([]string{"Chord", "Note", "Rest", "Tuplet", "Tie"}, n.name) {
@@ -152,4 +145,37 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return text
+}
+
+// Tablature gets the kinds of marking it has already, and no others.
+func TestEditTablatureWithMarkings(t *testing.T) {
+	needsMuseScore(t)
+	dir := t.TempDir()
+	made, marked := filepath.Join(dir, "made.mscz"), filepath.Join(dir, "marked.mscx")
+	if err := Create(onePart(fields{"name": "Guitar", "tab": "linked", "measures": []string{"E3:q{stacc} G3:q B3:h", "E3:w{p}"}}), made, false); err != nil {
+		t.Fatal(err)
+	}
+	text := mscxOf(t, made)
+	tab := strings.LastIndex(text, "<Staff id=")
+	chord := tab + strings.Index(text[tab:], "<Note>")
+	text = text[:chord] + "<Articulation><subtype>articStaccatoAbove</subtype></Articulation>" + text[chord:]
+	if err := os.WriteFile(marked, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.mscx")
+	if _, err := EditPart(marked, []byte(`{"part": "Guitar", "staff": 1, "first_measure": 1, "measures": ["(E3:q{acc,f} G3:q) B3:h", "D3:w{ten}"]}`), out, false); err != nil {
+		t.Fatal(err)
+	}
+	checkCopies(t, out)
+	for staff, want := range [][]string{{"(E3:q{acc,f} G3:q) B3:h", "D3:w{ten}"}, {"E3:q{acc} G3:q B3:h", "D3:w{ten}"}} {
+		read, err := ReadPart(out, "Guitar", staff+1, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, m := range read.Measures {
+			if m == nil || *m != want[i] {
+				t.Errorf("staff %d measure %d is %s, want %s", staff+1, i+1, mustJSON(t, m), want[i])
+			}
+		}
+	}
 }
