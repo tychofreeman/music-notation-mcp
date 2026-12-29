@@ -12,9 +12,12 @@ import (
 // they came from.
 type staffMusic struct {
 	file      *scoreFile
+	node      *node // the Staff element that holds the music
 	drums     bool
 	transpose Interval
 	clef      string // the opening clef, if the notation has a name for it
+	tab       bool   // it is tablature
+	tuning    Tuning // of the tablature that shows these notes, here or on a linked staff
 
 	info     []Measure // the lengths, keys and times
 	time     Time      // while reading: the time signature so far
@@ -39,6 +42,7 @@ type measureMusic struct {
 type voiceMusic struct {
 	node   *node // nil if the file has nothing for this voice
 	pieces []*piece
+	end    Ticks // where the file has got to after the last piece
 }
 
 // piece is an element of a voice, or a gap where rests were deleted.
@@ -70,7 +74,7 @@ var (
 
 	// basicElements say which notes these are. An edit always writes them anew.
 	basicElements = []string{"durationType", "dots", "duration", "pitch", "tpc", "tpc2", "Accidental",
-		"acciaccatura", "appoggiatura", "grace4", "grace16", "grace32"}
+		"acciaccatura", "appoggiatura", "grace4", "grace16", "grace32", "fret", "string"}
 	// layoutElements only change how something looks, which isn't worth a mention.
 	layoutElements = []string{"StemDirection", "BeamMode", "Stem", "Hook", "StemSlash", "Beam", "offset",
 		"NoteDot", "mirror", "dotPosition", "linked", "linkedMain", "lid", "eid", "noStem", "small", "track",
@@ -84,8 +88,16 @@ var (
 		"FretDiagram": "chord diagram", "Glissando": "glissando", "InstrumentChange": "instrument change"}
 )
 
-func (f *scoreFile) readMusic(p *scorePart, music *node) *staffMusic {
-	s := &staffMusic{file: f, drums: p.drums, transpose: p.transpose, shown: map[*node]string{}, time: Time{4, 4}}
+// readMusic reads one staff of a part. Staves count from 1 within the part.
+func (f *scoreFile) readMusic(p *scorePart, staff int) (*staffMusic, error) {
+	music, err := f.music(p, staff)
+	if err != nil {
+		return nil, err
+	}
+	s := &staffMusic{file: f, node: music, drums: p.drums, transpose: p.transpose, shown: map[*node]string{}, time: Time{4, 4}}
+	if isTab(p.staves[staff-1]) {
+		s.tab, s.tuning = true, p.tuning
+	}
 	for _, n := range music.all("Measure") {
 		if n.child("multiMeasureRest") == nil { // that one stands for other measures
 			s.readMeasure(n)
@@ -96,7 +108,10 @@ func (f *scoreFile) readMusic(p *scorePart, music *node) *staffMusic {
 	s.showTies()
 	s.showSlurs()
 	s.showHairpins()
-	return s
+	if s.tab {
+		s.showStrings()
+	}
+	return s, nil
 }
 
 func (s *staffMusic) readMeasure(n *node) {
@@ -258,6 +273,7 @@ func (s *staffMusic) readVoice(m *measureMusic, n *node) *voiceMusic {
 		}
 	}
 	if len(v.events()) > 0 {
+		v.end = at
 		if filled < m.length {
 			fill(m.length)
 		} else if filled > m.length {
@@ -334,10 +350,20 @@ func (s *staffMusic) readPitch(m *measureMusic, e *Event, n *node) {
 		e.Pitches = append(e.Pitches, drums[i].note())
 		return
 	}
-	if p, ok := spelledPitch(midi, n.number("tpc")); ok {
-		e.Pitches = append(e.Pitches, p)
-	} else {
+	p, ok := spelledPitch(midi, n.number("tpc"))
+	if !ok {
 		m.problem("it has a note the notation can't write (MIDI %d)", midi)
+		return
+	}
+	e.Pitches = append(e.Pitches, p)
+	if s.tab {
+		line := n.number("string") + 1
+		if line > len(s.tuning) {
+			m.problem("it has a note on a string that the instrument doesn't have")
+		} else if fret, ok := s.tuning.fret(p, line); !ok || fret != n.number("fret") {
+			m.problem("its frets don't go with the instrument's tuning")
+		}
+		e.Strings = append(e.Strings, line)
 	}
 	for _, k := range n.all("Fingering") {
 		if text := k.value("text"); len(e.Pitches) == 1 && e.Finger == "" && isPlain(k.child("text")) && strings.Trim(text, "0123456789") == "" {
@@ -505,17 +531,23 @@ func (m *measureMusic) check(drums bool) {
 // text returns the measure in the notation, which can't express one with
 // trouble.
 func (m *measureMusic) text() string {
+	return formatMeasure(m.eachEvent(func(e *Event) Event { return *e }))
+}
+
+// eachEvent returns the voices that have anything in them, with a changed copy
+// of every note and rest.
+func (m *measureMusic) eachEvent(change func(e *Event) Event) [][]Event {
 	var voices [][]Event
 	for _, v := range m.voices {
 		var events []Event
 		for _, e := range v.events() {
-			events = append(events, *e)
+			events = append(events, change(e))
 		}
 		if events != nil {
 			voices = append(voices, events)
 		}
 	}
-	return formatMeasure(voices)
+	return voices
 }
 
 // notShown lists what is in a measure but not in its text.

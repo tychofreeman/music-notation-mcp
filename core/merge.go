@@ -13,6 +13,7 @@ import (
 type staffEdit struct {
 	old, new *staffMusic
 	changed  map[int]bool // measures to replace, from 0
+	rebuilt  map[int]bool // those and the ones that hold the other end of something
 
 	partners map[*piece]*piece // from a new note to the old one it leaves in place
 	dropped  map[*node]bool    // old elements that must go
@@ -28,6 +29,7 @@ func (e *staffEdit) changes() ([]change, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.rebuilt = rebuild
 	kept := map[*piece]bool{}
 	for i, m := range e.old.measures {
 		if rebuild[i] {
@@ -321,13 +323,17 @@ func (e *staffEdit) merge(old, new *node) string {
 		for _, k := range old.kids {
 			_, shown := e.old.shown[k]
 			basic := slices.Contains(basicElements, k.name) && !(k.name == "Accidental" && k.value("role") == "1")
-			if !shown && !basic && k.name != "Note" && !e.dropped[k] {
+			if !shown && !basic && k.name != "Note" && k.name != "lid" && !e.dropped[k] {
 				extras = append(extras, k)
 			}
 		}
 	}
 	var out strings.Builder
 	out.WriteString("<" + new.name + ">")
+	// Links are counted in order, so this one comes before those inside.
+	if id := old.child("lid"); id != nil {
+		out.WriteString("\n" + e.old.file.raw(id))
+	}
 	writeExtras := func() {
 		for _, k := range extras {
 			out.WriteString("\n" + e.old.file.raw(k))
@@ -369,7 +375,7 @@ func (e *staffEdit) merge(old, new *node) string {
 			}
 		}
 		out.WriteString("\n" + text)
-		if k.name == "tpc" && e.old.file.concertPitch() && e.old.transpose != (Interval{}) {
+		if k.name == "tpc" && e.old.transpose != e.new.transpose {
 			fmt.Fprintf(&out, "\n<tpc2>%d</tpc2>", writtenTPC(new.number("tpc"), e.old.transpose))
 		}
 	}

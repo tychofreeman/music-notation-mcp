@@ -3,7 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,101 +46,154 @@ func (r *EditResult) Summary() string {
 
 // EditPart replaces measures of one staff in an existing score, and writes the
 // result to out. The edit is a PartText in JSON; null for a measure leaves it
-// alone. Everything else in the file stays as it was. Like Create, it replaces
-// an existing file only with force, even the score itself.
+// alone. Tablature and separate parts that show the same staff follow.
+// Everything else in the file stays as it was. Like Create, it replaces an
+// existing file only with force, even the score itself.
 func EditPart(path string, edit []byte, out string, force bool) (*EditResult, error) {
+	var result *EditResult
+	err := changeScore(path, out, force, func(f *scoreFile) (edited *scoreFile, err error) {
+		edited, result, err = f.edit(edit)
+		return edited, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	result.Path = out
+	return result, nil
+}
+
+// changeScore writes a changed version of a score to out. The change gets a
+// file whose links have names, and returns one like it.
+func changeScore(path, out string, force bool, change func(f *scoreFile) (*scoreFile, error)) error {
 	f, err := openScore(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if ext := strings.ToLower(filepath.Ext(out)); ext != ".mscz" && ext != ".mscx" || ext == ".mscz" && f.mscz == nil {
-		return nil, scoreErrorf("output must be the same kind of file as the score (.mscz or .mscx): %s", out)
+		return scoreErrorf("output must be the same kind of file as the score (.mscz or .mscx): %s", out)
 	}
 	if err := checkOutput(out, force); err != nil {
-		return nil, err
+		return err
 	}
-	result, err := f.edit(edit)
-	if err != nil {
-		return nil, err
+	for _, step := range []func(f *scoreFile) (*scoreFile, error){
+		(*scoreFile).withoutMultiRests, (*scoreFile).nameLinks, change, (*scoreFile).writeLinks,
+	} {
+		if f, err = step(f); err != nil {
+			return err
+		}
 	}
 	data := f.mscx
 	if strings.EqualFold(filepath.Ext(out), ".mscz") {
 		if data, err = repack(f.mscz, f.mscx); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	result.Path = out
-	return result, save(out, data, force)
+	return save(out, data, force)
 }
 
-// edit changes the file in memory.
-func (f *scoreFile) edit(data []byte) (*EditResult, error) {
+// edit returns the file with an edit made.
+func (f *scoreFile) edit(data []byte) (*scoreFile, *EditResult, error) {
 	request, err := readEdit(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	p, old, err := f.staff(request.part, &request.staff)
+	p, shown, err := f.staff(request.part, &request.staff)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := f.checkEditable(p, request.staff, old); err != nil {
-		return nil, err
+	copies, err := f.copies(p, request.staff)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkEditable(copies); err != nil {
+		return nil, nil, err
 	}
 	first, last := request.first, request.first+len(request.measures)-1
-	if last > len(old.measures) {
-		return nil, scoreErrorf("the edit covers measures %d to %d, but the score has only %d", first, last, len(old.measures))
+	if last > len(shown.measures) {
+		return nil, nil, scoreErrorf("the edit covers measures %d to %d, but the score has only %d", first, last, len(shown.measures))
 	}
-
-	wanted, err := old.replaceTexts(p, request)
+	wanted, err := shown.replaceTexts(p, request)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	new, instrument, err := wanted.throughMuseScore(old)
-	if err != nil {
-		return nil, err
-	}
-	e := newStaffEdit(old, new)
-	for i := first - 1; i < last; i++ {
-		text, given := request.measures[i-first+1].(string)
-		if m := old.measures[i]; given && (m.trouble != "" || m.text() != formatMeasure(wanted.staff.Measures[i])) {
-			if !sameNotes(new.measures[i], wanted.staff.Measures[i]) {
-				return nil, scoreErrorf("measure %d: MuseScore read %q as %q, so nothing was written", i+1, text, new.measures[i].text())
-			}
-			e.changed[i] = true
+	for _, c := range copies {
+		c.want = wanted.only(c.shows(copies[0]))
+		c.want.Clef = c.old.clef
+		if c.old.tab {
+			c.want.Tab = c.part.tuning
 		}
 	}
-	changes, err := e.changes()
-	if err != nil {
-		return nil, err
+	if err := convertCopies(copies, shown.info); err != nil {
+		return nil, nil, err
 	}
-	changes = append(changes, f.missingDrums(p, new.file, instrument)...)
-	edited := &scoreFile{mscz: f.mscz, mscx: applyChanges(f.mscx, changes)}
-	if err := edited.parse(); err != nil {
-		return nil, fmt.Errorf("the edit would have damaged the file, so nothing was written: %w", err)
+
+	var changes []change
+	var lost []string
+	rebuilt := map[int]bool{}
+	given := func(i int) bool { return i >= first-1 && i < last && request.measures[i-first+1] != nil }
+	for _, c := range copies {
+		if err := c.compare(copies[0], given); err != nil {
+			return nil, nil, err
+		}
+		mine, err := c.edit.changes()
+		if err != nil {
+			return nil, nil, err
+		}
+		changes = append(changes, mine...)
+		changes = append(changes, c.file.missingDrums(c.part, c.edit.new.file, c.instrument)...)
+		for _, text := range c.edit.lost {
+			if !slices.Contains(lost, text) {
+				lost = append(lost, text)
+			}
+		}
+		maps.Copy(rebuilt, c.edit.rebuilt)
+	}
+	edited, err := f.changed(changes)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// Read it all back, to be sure that the edit did what it should and no more.
-	p, now, err := edited.staff(fmt.Sprint(p.number), &request.staff)
+	now, err := edited.copies(edited.parts()[p.number-1], request.staff)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(now.measures) != len(old.measures) {
-		return nil, scoreErrorf("the edit would have changed the number of measures, so nothing was written")
+	for i, c := range copies {
+		if err := c.edit.check(now[i].old); err != nil {
+			return nil, nil, err
+		}
 	}
-	result := &EditResult{Lost: e.lost}
-	for i, m := range now.measures {
-		want := old.measures[i]
-		if e.changed[i] {
-			want = new.measures[i]
+	if edited, err = edited.joinCopies([][]*staffCopy{now}, rebuilt); err != nil {
+		return nil, nil, err
+	}
+	p, after, err := edited.staff(fmt.Sprint(p.number), &request.staff)
+	if err != nil {
+		return nil, nil, err
+	}
+	result := &EditResult{Lost: lost, Now: edited.textOf(p, request.staff, after, first, last)}
+	for i := range after.measures {
+		if slices.ContainsFunc(copies, func(c *staffCopy) bool { return c.edit.changed[i] }) {
 			result.Changed = append(result.Changed, i+1)
 		}
+	}
+	return edited, result, nil
+}
+
+// check compares the staff after the edit with what it should be.
+func (e *staffEdit) check(now *staffMusic) error {
+	if len(now.measures) != len(e.old.measures) {
+		return scoreErrorf("the edit would have changed the number of measures, so nothing was written")
+	}
+	for i, m := range now.measures {
+		want := e.old.measures[i]
+		if e.changed[i] {
+			want = e.new.measures[i]
+		}
 		if m.text() != want.text() || m.trouble != want.trouble {
-			return nil, scoreErrorf("the edit would have made measure %d read %q instead of %q, so nothing was written", i+1, m.text(), want.text())
+			return scoreErrorf("the edit would have made measure %d read %q instead of %q, so nothing was written", i+1, m.text(), want.text())
 		}
 	}
-	result.Now = edited.textOf(p, request.staff, now, first, last)
-	*f = *edited
-	return result, nil
+	return nil
 }
 
 type editRequest struct {
@@ -185,24 +238,27 @@ func readEdit(data []byte) (*editRequest, error) {
 	return r, nil
 }
 
-// checkEditable refuses what an edit could break.
-func (f *scoreFile) checkEditable(p *scorePart, staff int, s *staffMusic) error {
-	if f.root.child("Score") != nil {
-		return scoreErrorf("this score has separate parts (File > Parts in MuseScore), which an edit would leave out of step. " +
-			"Delete them there first, and generate them again afterwards")
+// checkEditable refuses what an edit could break. The first copy is the staff
+// to edit.
+func checkEditable(copies []*staffCopy) error {
+	edited := copies[0]
+	name := edited.part.name
+	if edited.old.tab {
+		if edited.old.tuning == nil {
+			return scoreErrorf("%s is tablature, but the file doesn't say how the strings are tuned", name)
+		}
+		for _, c := range copies {
+			if c.score == 0 && !c.old.tab {
+				return scoreErrorf("staff %d of %s is tablature that follows staff %d. Edit that one instead; string= chooses strings",
+					edited.staff, name, c.staff)
+			}
+		}
 	}
-	n := p.staves[staff-1]
-	if n.child("linkedTo") != nil {
-		return scoreErrorf("%s has linked staves, such as notes with tablature, which musetool can't edit yet", p.name)
-	}
-	if t := n.child("StaffType"); t != nil && t.attr("group") == "tablature" {
-		return scoreErrorf("%s is tablature, which musetool can't edit yet", p.name)
-	}
-	for _, m := range s.measures {
+	for _, m := range edited.old.measures {
 		for _, v := range m.voices {
 			for _, piece := range v.pieces {
 				if piece.node != nil && piece.node.name == "InstrumentChange" {
-					return scoreErrorf("%s changes instrument in measure %d, which musetool can't edit yet", p.name, m.number)
+					return scoreErrorf("%s changes instrument in measure %d, which musetool can't edit yet", name, m.number)
 				}
 			}
 		}
@@ -210,21 +266,14 @@ func (f *scoreFile) checkEditable(p *scorePart, staff int, s *staffMusic) error 
 	return nil
 }
 
-// wantedStaff is the whole staff as it should become.
-type wantedStaff struct {
-	part  Part
-	staff *Staff
-	info  []Measure
-}
-
 // replaceTexts puts the new measures between the ones that stay, and checks
 // how they fit together. Problems that were in the score already are let be.
-func (s *staffMusic) replaceTexts(p *scorePart, r *editRequest) (*wantedStaff, error) {
+func (s *staffMusic) replaceTexts(p *scorePart, r *editRequest) (*Staff, error) {
 	where := p.name
 	if len(p.staves) > 1 {
 		where = fmt.Sprintf("%s, staff %d", where, r.staff)
 	}
-	before, after := &Staff{where: where}, &Staff{where: where, Clef: s.clef}
+	before, after := &Staff{where: where}, &Staff{where: where}
 	for _, m := range s.measures {
 		var text any = unreadable{}
 		if m.trouble == "" {
@@ -241,17 +290,19 @@ func (s *staffMusic) replaceTexts(p *scorePart, r *editRequest) (*wantedStaff, e
 		}
 	}
 
-	part := Part{Name: p.name, Staves: []*Staff{after}, Drums: s.drums,
-		Instrument: &Instrument{Kind: "Edited", Name: p.name, Transpose: s.transpose}}
-	if s.drums {
-		part.Instrument = FindInstrument("Drums")
-	}
-	if s.file.concertPitch() {
-		part.Instrument.Transpose = Interval{}
-	}
 	var already, all, found problems
-	readStaff(before, s.info, s.drums, &already)
-	readStaff(after, s.info, s.drums, &all)
+	for staff, wrong := range map[*Staff]*problems{before: &already, after: &all} {
+		readStaff(staff, s.info, s.drums, wrong)
+		part := Part{Staves: []*Staff{staff}}
+		if s.tuning == nil {
+			part.rejectStrings(wrong)
+		} else {
+			s.tuning.placeOnStrings(staff, wrong)
+		}
+		if s.tab {
+			part.rejectClefs(wrong)
+		}
+	}
 	for _, text := range all {
 		ours := slices.ContainsFunc(touched, func(measure string) bool {
 			return strings.HasPrefix(text, measure+":") || strings.HasPrefix(text, measure+",")
@@ -260,51 +311,10 @@ func (s *staffMusic) replaceTexts(p *scorePart, r *editRequest) (*wantedStaff, e
 			found = append(found, text)
 		}
 	}
-	part.rejectStrings(&found)
 	if len(found) > 0 {
 		return nil, &ScoreError{found}
 	}
-	return &wantedStaff{part, after, s.info}, nil
-}
-
-// throughMuseScore has MuseScore write the staff in its own format. It also
-// returns what MuseScore says about the instrument.
-func (w *wantedStaff) throughMuseScore(old *staffMusic) (*staffMusic, *node, error) {
-	tmp, err := os.MkdirTemp("", "musetool")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer os.RemoveAll(tmp)
-	xml, mscx := filepath.Join(tmp, "staff.musicxml"), filepath.Join(tmp, "staff.mscx")
-	score := &Score{Title: "Edit", Parts: []Part{w.part}, Measures: w.info}
-	if err := os.WriteFile(xml, score.MusicXML(), 0o600); err != nil {
-		return nil, nil, err
-	}
-	if _, err := Convert(xml, mscx, false); err != nil {
-		return nil, nil, err
-	}
-	f, err := openScore(mscx)
-	if err != nil {
-		return nil, nil, err
-	}
-	p, err := f.part("1")
-	if err != nil {
-		return nil, nil, err
-	}
-	music, err := f.music(p, 1)
-	if err != nil {
-		return nil, nil, err
-	}
-	new := f.readMusic(p, music)
-	if len(new.measures) != len(old.measures) {
-		return nil, nil, scoreErrorf("MuseScore made %d measures out of %d, so nothing was written", len(new.measures), len(old.measures))
-	}
-	for i, m := range new.measures {
-		if m.length != old.measures[i].length {
-			return nil, nil, scoreErrorf("MuseScore changed the length of measure %d, so nothing was written", i+1)
-		}
-	}
-	return new, p.node.child("Instrument"), nil
+	return after, nil
 }
 
 // sameNotes compares a measure that MuseScore wrote with what was asked for.

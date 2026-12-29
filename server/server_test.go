@@ -87,7 +87,7 @@ func TestToolsAndFormat(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := ([]string{"check_score", "create_score", "edit_score", "export_score", "read_score", "score_format", "view_score"}); !slices.Equal(names, want) {
+	if want := ([]string{"add_measures", "check_score", "create_score", "edit_score", "export_score", "read_score", "remove_measures", "score_format", "view_score"}); !slices.Equal(names, want) {
 		t.Errorf("got tools %q", names)
 	}
 	if text, _, failed := call(t, s, "score_format", args{}); failed || !strings.Contains(text, "pitch:duration") {
@@ -198,5 +198,30 @@ func TestReadAndEdit(t *testing.T) {
 	edit["measures"] = []any{"D3:h", "E3:w E3:q"}
 	if text, _, failed := call(t, s, "edit_score", edit); !failed || !strings.Contains(text, "measure 1") || !strings.Contains(text, "measure 2") {
 		t.Errorf("edit_score doesn't give every problem: %q", text)
+	}
+}
+
+func TestAddAndRemoveMeasures(t *testing.T) {
+	needsMuseScore(t)
+	s, _ := connect(t)
+	cello := args{"parts": []any{args{"name": "Cello", "clef": "bass", "measures": []string{"D3:w", "E3:w", "F3:w"}}}}
+	if text, _, failed := call(t, s, "create_score", args{"score": cello, "path": "cello.mscz"}); failed {
+		t.Fatal(text)
+	}
+	add := args{"path": "cello.mscz", "after_measure": 3, "count": 2, "output": "cello.mscz"}
+	if text, _, failed := call(t, s, "add_measures", add); !failed || !strings.Contains(text, "already exists") {
+		t.Errorf("replaced the score without being asked: %q", text)
+	}
+	add["overwrite"] = true
+	if text, _, failed := call(t, s, "add_measures", add); failed || !strings.Contains(text, "Added measures 4 to 5") || !strings.Contains(text, "now has 5 measures") {
+		t.Errorf("add_measures gave %q", text)
+	}
+	remove := args{"path": "cello.mscz", "first_measure": 1, "last_measure": 1, "output": "shorter.mscz"}
+	if text, _, failed := call(t, s, "remove_measures", remove); failed || !strings.Contains(text, "Removed measure 1 ") {
+		t.Errorf("remove_measures gave %q", text)
+	}
+	text, _, failed := call(t, s, "read_score", args{"path": "shorter.mscz", "part": "Cello"})
+	if failed || !strings.Contains(strings.Join(strings.Fields(text), " "), `[ "E3:w", "F3:w", "R", "R" ]`) {
+		t.Errorf("read_score gave %s", text)
 	}
 }

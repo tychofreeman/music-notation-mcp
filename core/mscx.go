@@ -82,6 +82,9 @@ func (n *node) child(path ...string) *node {
 }
 
 func (n *node) all(name string) []*node {
+	if n == nil {
+		return nil
+	}
 	var found []*node
 	for _, k := range n.kids {
 		if k.name == name {
@@ -229,6 +232,7 @@ type scorePart struct {
 	staves           []*node // what the part says about each staff, not its music
 	transpose        Interval
 	drums            bool
+	tuning           Tuning // of its strings, if the file gives one
 }
 
 func (f *scoreFile) parts() []*scorePart {
@@ -239,6 +243,13 @@ func (f *scoreFile) parts() []*scorePart {
 			transpose: Interval{in.number("transposeDiatonic"), in.number("transposeChromatic")},
 			drums:     in.value("useDrumset") == "1"}
 		p.name = cmp.Or(in.value("longName"), n.value("trackName"), p.instrument, fmt.Sprintf("Part %d", i+1))
+		for _, open := range in.child("StringData").all("string") {
+			midi, _ := strconv.Atoi(strings.TrimSpace(open.text))
+			sharps := []int{14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19} // tonal pitch classes
+			if pitch, ok := spelledPitch(midi, sharps[max(midi, 0)%12]); ok {
+				p.tuning = append(p.tuning, pitch)
+			}
+		}
 		parts = append(parts, p)
 	}
 	return parts

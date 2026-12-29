@@ -12,6 +12,9 @@ type Overview struct {
 	Measures int           `json:"measures"`
 	Parts    []PartSummary `json:"parts"`
 	Changes  []Setting     `json:"settings"`
+	// Separate has the names of the parts made with File > Parts. They follow
+	// what happens in the score.
+	Separate []string `json:"separate_parts,omitempty"`
 }
 
 // PartSummary describes one part of an existing score.
@@ -21,6 +24,7 @@ type PartSummary struct {
 	Instrument string `json:"instrument,omitempty"`
 	Staves     int    `json:"staves"`
 	Pitch      string `json:"pitch"`
+	Tablature  string `json:"tablature,omitempty"`
 }
 
 // Setting is what changes at a measure. Keys are the sounding ones.
@@ -57,17 +61,19 @@ func Describe(path string) (*Overview, error) {
 		}
 	}
 	for _, p := range f.parts() {
-		o.Parts = append(o.Parts, PartSummary{p.number, p.name, p.instrument, len(p.staves), f.pitchNote(p)})
+		o.Parts = append(o.Parts, PartSummary{p.number, p.name, p.instrument, len(p.staves), f.pitchNote(p), p.tablature()})
+	}
+	for _, n := range f.root.all("Score") {
+		o.Separate = append(o.Separate, n.value("name"))
 	}
 	if len(o.Parts) == 0 {
 		return nil, scoreErrorf("%s has no parts", path)
 	}
 	top := f.parts()[0]
-	music, err := f.music(top, 1)
+	s, err := f.readMusic(top, 1)
 	if err != nil {
 		return nil, err
 	}
-	s := f.readMusic(top, music)
 	o.Measures = len(s.measures)
 	for i, m := range s.measures {
 		now := Setting{Measure: m.number}
@@ -125,6 +131,24 @@ func (f *scoreFile) pitchNote(p *scorePart) string {
 		c, writtenPitch(c, p.transpose, 0))
 }
 
+// tablature says which staves of a part are tablature, and what they follow.
+func (p *scorePart) tablature() string {
+	var found []string
+	for i, tab := range p.staves {
+		if !isTab(tab) {
+			continue
+		}
+		text := fmt.Sprintf("staff %d", i+1)
+		for j, n := range p.staves {
+			if !isTab(n) && linkedStaff(n, true) == linkedStaff(tab, true) {
+				text += fmt.Sprintf(", which follows staff %d", j+1)
+			}
+		}
+		found = append(found, text)
+	}
+	return strings.Join(found, "; ")
+}
+
 // ReadPart reads measures of an existing score, from first to last. Staff can
 // be 0 if the part has only one, first 0 for the beginning and last 0 for the
 // end.
@@ -159,13 +183,21 @@ func (f *scoreFile) staff(part string, staff *int) (*scorePart, *staffMusic, err
 		}
 		*staff = 1
 	}
-	music, err := f.music(p, *staff)
+	s, err := f.readMusic(p, *staff)
 	if err != nil {
 		return nil, nil, err
 	}
-	s := f.readMusic(p, music)
 	if len(s.measures) == 0 {
 		return nil, nil, scoreErrorf("%s has no measures", p.name)
+	}
+	copies, err := f.copies(p, *staff)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range copies {
+		if c.old.tab && c.score == 0 && !s.tab {
+			s.takeStrings(c.old)
+		}
 	}
 	return p, s, nil
 }

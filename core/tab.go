@@ -228,11 +228,7 @@ func (p *Part) addTab(found *problems) {
 		return
 	}
 	s.Tab = p.tuning
-	p.eachEvent(func(where string, e *Event) {
-		if e.Clef != "" {
-			found.add("%s: tablature has no clef changes", where)
-		}
-	})
+	p.rejectClefs(found)
 }
 
 // rejectStrings reports notes that name a string in a part without tablature.
@@ -256,21 +252,85 @@ func (p *Part) eachEvent(f func(where string, e *Event)) {
 	}
 }
 
+// rejectClefs reports clef changes in a part that has only tablature.
+func (p *Part) rejectClefs(found *problems) {
+	p.eachEvent(func(where string, e *Event) {
+		if e.Clef != "" {
+			found.add("%s: tablature has no clef changes", where)
+		}
+	})
+}
+
 // tabStaff returns the tablature that goes with a standard staff: the same
 // notes, without the markings that the standard staff already shows.
 func tabStaff(s *Staff, t Tuning) *Staff {
-	tab := &Staff{Tab: t}
+	tab := s.only(nil)
+	tab.Tab = t
+	return tab
+}
+
+// only returns a staff with the same notes, and only some kinds of marking.
+func (s *Staff) only(kinds map[string]bool) *Staff {
+	copied := &Staff{where: s.where}
 	for _, voices := range s.Measures {
-		var copied [][]Event
+		var measure [][]Event
 		for _, events := range voices {
 			var notes []Event
 			for _, e := range events {
-				notes = append(notes, Event{Pitches: e.Pitches, Length: e.Length, WholeMeasure: e.WholeMeasure,
-					NoteType: e.NoteType, Dots: e.Dots, Tuplet: e.Tuplet, Tied: e.Tied, Grace: e.Grace, Strings: e.Strings})
+				notes = append(notes, e.only(kinds))
 			}
-			copied = append(copied, notes)
+			measure = append(measure, notes)
 		}
-		tab.Measures = append(tab.Measures, copied)
+		copied.Measures = append(copied.Measures, measure)
 	}
-	return tab
+	return copied
+}
+
+// only returns the same note with only some kinds of marking.
+func (e *Event) only(kinds map[string]bool) Event {
+	n := Event{Pitches: e.Pitches, Length: e.Length, WholeMeasure: e.WholeMeasure,
+		NoteType: e.NoteType, Dots: e.Dots, Tuplet: e.Tuplet, Tied: e.Tied, Grace: e.Grace, Strings: e.Strings}
+	if kinds["slur"] {
+		n.SlurOpen, n.SlurClose = e.SlurOpen, e.SlurClose
+	}
+	if kinds["dynamic"] {
+		n.Dynamic, n.Hairpin, n.HairpinEnd = e.Dynamic, e.Hairpin, e.HairpinEnd
+	}
+	if kinds["articulation"] {
+		n.Articulations = e.Articulations
+	}
+	if kinds["clef"] {
+		n.Clef = e.Clef
+	}
+	if kinds["lyric"] {
+		n.Lyric = e.Lyric
+	}
+	if kinds["text"] {
+		n.Text = e.Text
+	}
+	if kinds["finger"] {
+		n.Finger = e.Finger
+	}
+	if kinds["fermata"] {
+		n.Fermata = e.Fermata
+	}
+	if kinds["figures"] {
+		n.Figures = e.Figures
+	}
+	return n
+}
+
+// kinds names the kinds of marking on a note, as only takes them.
+func (e *Event) kinds() map[string]bool {
+	return map[string]bool{
+		"slur":         e.SlurOpen || e.SlurClose,
+		"dynamic":      e.Dynamic != "" || e.Hairpin != "",
+		"articulation": e.Articulations != nil,
+		"clef":         e.Clef != "",
+		"lyric":        e.Lyric != "",
+		"text":         e.Text != "",
+		"finger":       e.Finger != "",
+		"fermata":      e.Fermata,
+		"figures":      e.Figures != nil,
+	}
 }

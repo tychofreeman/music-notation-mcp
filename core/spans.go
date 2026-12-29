@@ -14,6 +14,7 @@ type spanHalf struct {
 	note         *node // the note a tie is on
 	starts       bool
 	time, target Ticks // this end and the other, from the beginning of the score
+	to           int   // the measure that the other end is in, from 0
 	other        *spanHalf
 }
 
@@ -73,7 +74,7 @@ func (s *staffMusic) addHalf(m *measureMusic, voice int, p *piece, n, note *node
 		start = s.measures[i].start
 	}
 	move, _ := parseFraction(where.value("fractions"))
-	h.target = start + p.at + move
+	h.to, h.target = i, start+p.at+move
 	s.halves = append(s.halves, h)
 }
 

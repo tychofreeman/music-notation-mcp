@@ -182,3 +182,26 @@ func TestTabWithoutMuseScore(t *testing.T) {
 		t.Error("no tablature")
 	}
 }
+
+// MuseScore chooses strings of its own when it reads MusicXML, so the choices
+// have to be put into the finished score.
+func TestCreateOnChosenStrings(t *testing.T) {
+	needsMuseScore(t)
+	want := []string{"B3:q{string=3} [E3 B3]:q{string=5 4} (E3:h~{string=6}", "E3:h B3:h{string=4})"}
+	path := filepath.Join(t.TempDir(), "guitar.mscz")
+	for _, tab := range []string{"linked", "only"} {
+		if err := Create(onePart(fields{"name": "Guitar", "tab": tab, "measures": want}), path, true); err != nil {
+			t.Fatal(err)
+		}
+		read, err := ReadPart(path, "Guitar", 1, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The tie keeps the second E on its string without a word.
+		for i, m := range read.Measures {
+			if m == nil || *m != want[i] {
+				t.Errorf("%s: measure %d is %s, want %s", tab, i+1, mustJSON(t, m), want[i])
+			}
+		}
+	}
+}
