@@ -1,9 +1,9 @@
 # musetool
 
 Creates MuseScore scores from a small JSON description, so Claude can write a
-score that you then open and edit in MuseScore. Claude can also change notes in
-a score you already have, or add and remove measures, keeping the rest of the
-file as it is. It works as an MCP server and as a command line tool, both on the
+score that you then open and edit in MuseScore. Claude can also change notes,
+chord symbols, tempos and line breaks in a score you already have, or add and
+remove measures, keeping the rest of the file as it is. It works as an MCP server and as a command line tool, both on the
 same core library.
 
 Tested with MuseScore 3.2.3 and 3.6.2. MuseScore 4 is untested.
@@ -39,7 +39,7 @@ Then ask for a score, such as "write a 16-bar waltz for cello and piano".
 | `check_score` | lists every problem in a description, without writing a file |
 | `create_score` | writes a `.mscz` and returns pictures of its pages |
 | `read_score` | lists a score's parts, or gives the notes of one part as text |
-| `edit_score` | replaces measures of one part, and keeps everything else |
+| `edit_score` | changes measures, chord symbols, tempos or line breaks, and keeps everything else |
 | `add_measures` | adds empty measures to every part |
 | `remove_measures` | removes measures from every part |
 | `view_score` | shows the pages of an existing score |
@@ -66,8 +66,8 @@ No command or tool replaces an existing file unless told to, with `--force` or
 
 ## Score format
 
-See [format.md](core/format.md). It covers standard notation, tablature, drum
-sets and figured bass, and `examples` has a score for each. It also explains
+See [format.md](core/format.md). It covers standard notation, chord symbols,
+tablature, drum sets and figured bass, and `examples` has a score for each. It also explains
 editing.
 
 ## Code
@@ -78,7 +78,8 @@ editing.
 - To edit, `mscx.go` opens the file, `staff.go` and `spans.go` read a staff,
   `write.go` turns it into text, and `edit.go` checks the new text and has
   MuseScore write those measures. `merge.go` puts them into the file.
-  `measures.go` adds and removes measures.
+  `measures.go` adds and removes measures. `chords.go` reads and changes chord
+  symbols, and `marks.go` tempos and line breaks.
 - `copies.go` finds the other places that show the same staff, which are linked
   tablature and separate parts, and `links.go` keeps MuseScore's links between
   them right.

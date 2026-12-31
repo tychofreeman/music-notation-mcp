@@ -272,8 +272,8 @@ func (s *staffMusic) readVoice(m *measureMusic, n *node) *voiceMusic {
 			v.pieces = append(v.pieces, &piece{node: k, at: at})
 		}
 	}
+	v.end = at
 	if len(v.events()) > 0 {
-		v.end = at
 		if filled < m.length {
 			fill(m.length)
 		} else if filled > m.length {
@@ -376,8 +376,7 @@ func (s *staffMusic) readPitch(m *measureMusic, e *Event, n *node) {
 // spelledPitch names a MIDI note. MuseScore's tonal pitch class counts fifths:
 // 13 is F, 14 is C, and 20 is F sharp.
 func spelledPitch(midi, tpc int) (Pitch, bool) {
-	fifths := tpc + 1 // from F with three flats up
-	p := Pitch{Step: []int{3, 0, 4, 1, 5, 2, 6}[(fifths%7+7)%7], Alter: fifths/7 - 2}
+	p := pitchOfTPC(tpc)
 	p.Octave = (midi - 12 - p.semitones()) / 12
 	return p, tpc >= -1 && tpc <= 33 && p.semitones() == midi-12 && p.Octave >= 0 && p.Octave <= 9
 }
@@ -553,8 +552,12 @@ func (m *measureMusic) eachEvent(change func(e *Event) Event) [][]Event {
 // notShown lists what is in a measure but not in its text.
 func (s *staffMusic) notShown(m *measureMusic) []string {
 	found := slices.Clone(m.inexact)
+	_, chordsShown := s.chordText(m)
 	for _, v := range m.voices {
 		for _, p := range v.pieces {
+			if chordsShown && p.node != nil && p.node.name == "Harmony" {
+				continue
+			}
 			for _, name := range s.unexpressed(p) {
 				if !slices.Contains(found, name) {
 					found = append(found, name)
@@ -598,3 +601,25 @@ func (s *staffMusic) unexpressed(p *piece) []string {
 	}
 	return found
 }
+
+// foldTPC respells a tonal pitch class that would need more than two sharps or
+// flats.
+func foldTPC(tpc int) int {
+	for tpc > 33 {
+		tpc -= 12
+	}
+	for tpc < -1 {
+		tpc += 12
+	}
+	return tpc
+}
+
+// pitchOfTPC names a tonal pitch class, in octave 0. MuseScore counts them in
+// fifths: 13 is F, 14 is C, and 20 is F sharp.
+func pitchOfTPC(tpc int) Pitch {
+	fifths := tpc + 1 // from F with two flats up
+	return Pitch{Step: []int{3, 0, 4, 1, 5, 2, 6}[(fifths%7+7)%7], Alter: fifths/7 - 2}
+}
+
+// tpc is the opposite of pitchOfTPC.
+func (p Pitch) tpc() int { return strings.IndexByte("FCGDAEB", "CDEFGAB"[p.Step]) + 7*(p.Alter+2) - 1 }
