@@ -1,7 +1,9 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -15,28 +17,38 @@ type unreadable struct{}
 
 // EditResult says what an edit did.
 type EditResult struct {
-	Path    string
-	Changed []int     // measure numbers
-	Lost    []string  // markings that went with the notes they were on
-	Now     *PartText // the measures as they read after the edit
+	Path       string
+	Changed    []int     // numbers of the measures with other notes or markings
+	Chords     []int     // those with other chord symbols
+	Tempos     []int     // those with another tempo
+	LineBreaks []int     // those with a line break after them that is new or gone
+	Lost       []string  // markings that went with the notes they were on
+	Now        *PartText // the measures as they read after the edit, if it gave any
 }
 
 // Summary describes the edit in a few lines.
 func (r *EditResult) Summary() string {
-	if len(r.Changed) == 0 {
-		return "Wrote " + r.Path + ". Those measures already had these notes, so nothing changed."
+	part, pitch := "", ""
+	if r.Now != nil {
+		part, pitch = r.Now.Part, r.Now.Pitch
 	}
-	var numbers []string
-	for _, n := range r.Changed {
-		numbers = append(numbers, fmt.Sprint(n))
+	text := fmt.Sprintf("Wrote %s.", r.Path)
+	for _, did := range []struct {
+		what     string
+		measures []int
+	}{{part, r.Changed}, {"the chord symbols of " + part, r.Chords}, {"the tempo", r.Tempos}, {"the line breaks", r.LineBreaks}} {
+		if did.measures != nil {
+			text += fmt.Sprintf(" Changed %s in %s.", did.what, measureList(did.measures))
+		}
 	}
-	word := "measure"
-	if len(numbers) > 1 {
-		word = "measures"
+	if r.Changed == nil && r.Chords == nil {
+		pitch = ""
+		if r.Tempos == nil && r.LineBreaks == nil {
+			text += " The score had all of this already, so nothing changed."
+		}
 	}
-	text := fmt.Sprintf("Wrote %s. Changed %s in %s %s.", r.Path, r.Now.Part, word, strings.Join(numbers, ", "))
-	if r.Now.Pitch != "" {
-		text += "\nPitch: " + r.Now.Pitch
+	if pitch != "" {
+		text += "\nPitch: " + pitch
 	}
 	if r.Lost != nil {
 		text += "\nThese were attached to notes that were replaced, so they are gone:\n  " + strings.Join(r.Lost, "\n  ")
@@ -44,9 +56,10 @@ func (r *EditResult) Summary() string {
 	return text
 }
 
-// EditPart replaces measures of one staff in an existing score, and writes the
-// result to out. The edit is a PartText in JSON; null for a measure leaves it
-// alone. Tablature and separate parts that show the same staff follow.
+// EditPart replaces measures of one staff in an existing score or the chord
+// symbols above them, or changes tempos and line breaks, and writes the result
+// to out. The edit is a PartText in JSON, with changes as in a description. Null
+// for a measure leaves it alone. Tablature and separate parts that show the same staff follow.
 // Everything else in the file stays as it was. Like Create, it replaces an
 // existing file only with force, even the score itself.
 func EditPart(path string, edit []byte, out string, force bool) (*EditResult, error) {
@@ -97,6 +110,58 @@ func (f *scoreFile) edit(data []byte) (*scoreFile, *EditResult, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	edited, result := f, &EditResult{}
+	var found problems
+	try := func(given []any, change func() (*scoreFile, error)) error {
+		if len(given) == 0 {
+			return nil
+		}
+		next, err := change()
+		var wrong *ScoreError
+		if errors.As(err, &wrong) { // go on, to report everything at once
+			for _, text := range wrong.Problems {
+				if !slices.Contains(found, text) {
+					found = append(found, text)
+				}
+			}
+			return nil
+		}
+		if err == nil {
+			edited = next
+		}
+		return err
+	}
+	err = cmp.Or(
+		try(request.measures, func() (*scoreFile, error) {
+			next, notes, err := edited.editNotes(request)
+			if err == nil {
+				result = notes
+			}
+			return next, err
+		}),
+		try(request.chords, func() (next *scoreFile, err error) {
+			next, result.Chords, err = edited.editChords(request)
+			return next, err
+		}),
+		try(request.changes, func() (*scoreFile, error) { return edited.editMarks(request, result) }),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(found) > 0 {
+		return nil, nil, &ScoreError{found}
+	}
+	if n := max(len(request.measures), len(request.chords)); n > 0 {
+		p, s, err := edited.staff(request.part, &request.staff)
+		if err != nil {
+			return nil, nil, err
+		}
+		result.Now = edited.textOf(p, request.staff, s, request.first, request.first+n-1)
+	}
+	return edited, result, nil
+}
+
+func (f *scoreFile) editNotes(request *editRequest) (*scoreFile, *EditResult, error) {
 	p, shown, err := f.staff(request.part, &request.staff)
 	if err != nil {
 		return nil, nil, err
@@ -166,11 +231,11 @@ func (f *scoreFile) edit(data []byte) (*scoreFile, *EditResult, error) {
 	if edited, err = edited.joinCopies([][]*staffCopy{now}, rebuilt); err != nil {
 		return nil, nil, err
 	}
-	p, after, err := edited.staff(fmt.Sprint(p.number), &request.staff)
+	_, after, err := edited.staff(fmt.Sprint(p.number), &request.staff)
 	if err != nil {
 		return nil, nil, err
 	}
-	result := &EditResult{Lost: lost, Now: edited.textOf(p, request.staff, after, first, last)}
+	result := &EditResult{Lost: lost}
 	for i := range after.measures {
 		if slices.ContainsFunc(copies, func(c *staffCopy) bool { return c.edit.changed[i] }) {
 			result.Changed = append(result.Changed, i+1)
@@ -200,6 +265,8 @@ type editRequest struct {
 	part         string
 	staff, first int
 	measures     []any // strings, or nil to leave a measure alone
+	chords       []any // the same, for the chord symbols
+	changes      []any // as in a description, for the tempo and line breaks
 }
 
 func readEdit(data []byte) (*editRequest, error) {
@@ -214,8 +281,8 @@ func readEdit(data []byte) (*editRequest, error) {
 	var found problems
 	o := object{fields, "edit", &found}
 	// What reading gives can be sent back whole.
-	o.allowOnly("part", "staff", "first_measure", "measures", "pitch", "not_shown")
-	r := &editRequest{measures: o.list("measures")}
+	o.allowOnly("part", "staff", "first_measure", "measures", "chords", "changes", "pitch", "not_shown")
+	r := &editRequest{measures: o.list("measures"), chords: o.list("chords"), changes: o.list("changes")}
 	if n, isNumber := fields["part"].(json.Number); isNumber {
 		r.part = n.String()
 	} else {
@@ -226,11 +293,12 @@ func readEdit(data []byte) (*editRequest, error) {
 			found.add("edit: 'staff' must be a number from 1")
 		}
 	}
-	if r.first, ok = wholeNumber(fields["first_measure"]); !ok || r.first < 1 {
+	onStaff := len(r.measures)+len(r.chords) > 0
+	if r.first, ok = wholeNumber(fields["first_measure"]); (onStaff || len(r.changes) == 0) && (!ok || r.first < 1) {
 		found.add("edit: 'first_measure' must be a number from 1")
 	}
-	if len(r.measures) == 0 {
-		found.add("edit: 'measures' must be a list with at least one measure")
+	if !onStaff && len(r.changes) == 0 {
+		found.add("edit: give 'measures', 'chords' or 'changes', as a list with at least one entry")
 	}
 	if len(found) > 0 {
 		return nil, &ScoreError{found}
@@ -365,4 +433,13 @@ func (f *scoreFile) missingDrums(p *scorePart, from *scoreFile, instrument *node
 		return nil
 	}
 	return []change{{at, at, text}}
+}
+
+// measureList names measures by number, such as "measures 1, 4".
+func measureList(numbers []int) string {
+	word := "measure"
+	if len(numbers) > 1 {
+		word = "measures"
+	}
+	return word + " " + strings.ReplaceAll(strings.Trim(fmt.Sprint(numbers), "[]"), " ", ", ")
 }

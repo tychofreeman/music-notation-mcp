@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -27,12 +28,16 @@ type PartSummary struct {
 	Tablature  string `json:"tablature,omitempty"`
 }
 
-// Setting is what changes at a measure. Keys are the sounding ones.
+// Setting is what changes at a measure. Keys are the sounding ones. The names
+// are those of changes in a description.
 type Setting struct {
-	Measure   int    `json:"measure"`
-	Key       string `json:"key,omitempty"`
-	Time      string `json:"time,omitempty"`
-	Rehearsal string `json:"rehearsal,omitempty"`
+	Measure   int     `json:"measure"`
+	Key       string  `json:"key,omitempty"`
+	Time      string  `json:"time,omitempty"`
+	Tempo     float64 `json:"tempo,omitempty"` // quarter notes a minute
+	TempoText string  `json:"tempo_text,omitempty"`
+	Rehearsal string  `json:"rehearsal,omitempty"`
+	LineBreak bool    `json:"line_break,omitempty"`
 }
 
 // PartText is some measures of one staff in the notation. Editing takes the
@@ -44,6 +49,9 @@ type PartText struct {
 	// Measures has nil for a measure that the notation can't express. NotShown
 	// says why, and what else the text leaves out.
 	Measures []*string `json:"measures"`
+	// Chords has the chord symbols over those measures, if there are any, and nil
+	// for a measure with one that the notation can't express.
+	Chords   []*string `json:"chords,omitempty"`
 	Pitch    string    `json:"pitch,omitempty"`
 	NotShown []string  `json:"not_shown,omitempty"`
 }
@@ -69,11 +77,14 @@ func Describe(path string) (*Overview, error) {
 	if len(o.Parts) == 0 {
 		return nil, scoreErrorf("%s has no parts", path)
 	}
-	top := f.parts()[0]
-	s, err := f.readMusic(top, 1)
+	staves, err := f.allStaves()
 	if err != nil {
 		return nil, err
 	}
+	if len(staves) == 0 {
+		return nil, scoreErrorf("%s has no staves", path)
+	}
+	s, marks := staves[0], tempos(staves)
 	o.Measures = len(s.measures)
 	for i, m := range s.measures {
 		now := Setting{Measure: m.number}
@@ -88,6 +99,9 @@ func Describe(path string) (*Overview, error) {
 				now.Rehearsal = plainText(p.node.child("text"))
 			}
 		}
+		now.LineBreak = slices.ContainsFunc(breaks(staves, i), isLineBreak)
+		tempo, before := tempoAt(marks, i)
+		now.Tempo, now.TempoText = tempo.setting(before)
 		if now != (Setting{Measure: m.number}) {
 			o.Changes = append(o.Changes, now)
 		}
@@ -210,6 +224,8 @@ func (f *scoreFile) textOf(p *scorePart, staff int, s *staffMusic, first, last i
 	if _, err := f.part(p.name); err != nil { // another part has the same name
 		t.Part = fmt.Sprint(p.number)
 	}
+	var chords []*string
+	hasChords := false
 	for _, m := range s.measures[first-1 : last] {
 		var text *string
 		if m.trouble == "" {
@@ -222,6 +238,16 @@ func (f *scoreFile) textOf(p *scorePart, staff int, s *staffMusic, first, last i
 		if missing := s.notShown(m); len(missing) > 0 {
 			t.NotShown = append(t.NotShown, fmt.Sprintf("measure %d: %s", m.number, strings.Join(missing, ", ")))
 		}
+		symbols, ok := s.chordText(m)
+		hasChords = hasChords || !ok || symbols != ""
+		if ok {
+			chords = append(chords, &symbols)
+		} else {
+			chords = append(chords, nil)
+		}
+	}
+	if hasChords {
+		t.Chords = chords
 	}
 	return t
 }

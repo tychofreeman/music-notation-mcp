@@ -203,8 +203,11 @@ func TestEditKeepsTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(read.NotShown, "; "); !strings.Contains(got, "chord symbol") || !strings.Contains(got, "tremolo") || !strings.Contains(got, "pedal") {
+	if got := strings.Join(read.NotShown, "; "); !strings.Contains(got, "tremolo") || !strings.Contains(got, "pedal") || strings.Contains(got, "chord symbol") {
 		t.Errorf("reading doesn't mention what it leaves out: %s", got)
+	}
+	if read.Chords == nil || *read.Chords[0] != "Dm7" {
+		t.Errorf("reading doesn't give the chord symbol: %s", mustJSON(t, read))
 	}
 
 	// New markings on the same notes, and new notes in the second half.

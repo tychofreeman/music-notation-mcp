@@ -6,11 +6,13 @@ A score is one JSON object. A full example is at the end.
   `tempo_text`, `pickup` (length in quarter notes), `parts`, `changes`, `endings`.
 - Part: `name`, `instrument` (defaults to the name), and either `clef` +
   `measures`, or `staves` (a list of `clef` + `measures`) for piano. For
-  tablature add `tab`, and for drums see below.
+  tablature add `tab`, for chord symbols `chords`, and for drums see below.
 - Clefs: `treble`, `bass`, `alto`, `tenor`, `treble8vb` and `bass8vb` (both
   sound an octave lower than they look, as guitar and bass guitar do).
 - `changes`: entries with `measure` plus any of `key`, `time`, `tempo`,
-  `tempo_text`, `rehearsal`, `repeat_start`, `repeat_end`, `barline`.
+  `tempo_text`, `rehearsal`, `repeat_start`, `repeat_end`, `barline`,
+  `line_break`. With `"line_break": true` a new line of music starts after that
+  measure. `tempo` counts quarter notes a minute.
 - `endings`: first and second endings, such as
   `[{"number": 1, "from": 7, "to": 8}, {"number": 2, "from": 9}]`. `to` defaults
   to `from`, and `number` can be a list such as `[1, 2]`. Every ending but the
@@ -78,6 +80,27 @@ choose, name the note value being counted: `q/3:2q e/3:2q e/3:2q q/3:2q` is one
 bracket, three quarters in the time of two. A tuplet can't cross a barline or
 hold another tuplet.
 
+## Chord symbols
+
+Chord symbols such as Am7 go above a staff. Beside `measures`, add `chords` with
+one string for each measure:
+
+```json
+{"name": "Cello", "measures": ["G2:w", "A2:h D3:h", "G2:w"], "chords": ["G", "Am7:h D7:h", ""]}
+```
+
+- Each symbol stands at its own time, whatever the notes do. A duration such as
+  `:h` says how long until the next one. The last symbol in a measure can go
+  without, so `G` is enough for a whole measure, and `Am7:h D7` for two halves.
+- `r:q` stands for a time without a new symbol: `r:q D7` puts D7 on beat 2.
+- Write a root, then the kind of chord: `G`, `Am`, `D7`, `Bbmaj7`, `G#dim7`,
+  `F#m7b5`, `A7b9`, `Dsus4`, `C6/9`. `G/B` adds a bass note, and `N.C.` means no
+  chord.
+- Write them at sounding pitch, like notes. They are transposed with the part.
+- For a piano, put `chords` in the staff that they go above.
+
+They are only names: they add no notes to the staff.
+
 ## Tablature
 
 Add `tab` to a part for guitar, bass, ukulele, banjo, mandolin or similar:
@@ -132,7 +155,7 @@ and `edit_score` (`musetool edit`) replaces them:
   `not_shown`, for a measure that this notation can't write.
 - A measure's new text replaces everything the notation can express, including
   dynamics and lyrics, so keep what should stay. What it can't express, such as
-  chord symbols and rehearsal marks, stays where it was. Something attached to a
+  rehearsal marks, stays where it was. So do chord symbols. Something attached to a
   note, such as a tremolo, goes only if that note goes.
 - A tie, slur or hairpin can run into measures outside the edit only if those
   fit. If they don't, edit both measures together.
@@ -143,6 +166,27 @@ and `edit_score` (`musetool edit`) replaces them:
   note moves to that string.
 - Separate parts (File > Parts in MuseScore) follow every edit, and stay linked
   to the score.
+
+To change chord symbols, give `chords` in the same form as in a description, with
+or without `measures`. The first entry is for `first_measure`. `""` removes the
+symbols of a measure, and `null` leaves them:
+
+```json
+{"part": "Sax", "first_measure": 5, "chords": ["Am7:h D7", null, ""]}
+```
+
+To change tempos and line breaks, give `changes`. They are for the whole score,
+so they need no part:
+
+```json
+{"changes": [{"measure": 1, "tempo": 72, "tempo_text": "Andante"}, {"measure": 8, "line_break": true}]}
+```
+
+- Only `tempo`, `tempo_text` and `line_break` can change here. What an entry
+  leaves out stays. `"tempo": 0` removes the number, `"tempo_text": ""` the words,
+  and `"line_break": false` the break.
+- `read_score` without a part lists the tempos and line breaks there are.
+- Separate parts get the tempo too, but have line breaks of their own.
 
 `add_measures` (`musetool add-measures`) puts empty measures into every part,
 after a given measure or, for 0, at the start. They have the time and key in

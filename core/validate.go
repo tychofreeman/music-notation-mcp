@@ -36,10 +36,12 @@ type Part struct {
 type Staff struct {
 	Clef     string // empty to let MuseScore choose
 	Measures [][][]Event
-	Tab      Tuning // for tablature
+	Tab      Tuning                // for tablature
+	Chords   map[int][]ChordSymbol // by measure, from 0
 
-	where string
-	raw   []any
+	where     string
+	raw       []any
+	rawChords []any
 }
 
 // Measure holds what applies to every staff. Settings that don't change in
@@ -53,6 +55,7 @@ type Measure struct {
 	Rehearsal              string
 	RepeatStart, RepeatEnd bool
 	Barline                string // "double", "final" or empty
+	LineBreak              bool   // a new line of music starts after it
 }
 
 type Key struct {
@@ -159,6 +162,7 @@ func readScore(o object) *Score {
 		p := &score.Parts[i]
 		for _, s := range p.Staves {
 			readStaff(s, score.Measures, p.Drums, found)
+			s.Chords = readChords(s.rawChords, 1, s.where, score.Measures, found)
 		}
 		if p.tuning != nil && len(p.Staves) == 1 {
 			p.addTab(found)
@@ -244,7 +248,7 @@ func readPart(number int, raw any, found *problems) Part {
 	o := object{fields, where, found}
 	part := Part{Name: o.text("name")}
 	o.where = fmt.Sprintf("part %d (%s)", number, cmp.Or(part.Name, "unnamed"))
-	o.allowOnly("name", "instrument", "clef", "measures", "staves", "tab", "tuning")
+	o.allowOnly("name", "instrument", "clef", "measures", "chords", "staves", "tab", "tuning")
 
 	instrument := cmp.Or(o.text("instrument"), part.Name)
 	part.Instrument = FindInstrument(instrument)
@@ -275,11 +279,14 @@ func readPart(number int, raw any, found *problems) Part {
 	if len(group) == 0 {
 		found.add("%s: 'staves' must be a non-empty list", o.where)
 	}
+	if o.has("chords") {
+		found.add("%s: put 'chords' in the staff that they go above, inside 'staves'", o.where)
+	}
 	for i, raw := range group {
 		fields, _ := raw.(map[string]any)
 		s := object{fields, fmt.Sprintf("%s, staff %d", o.where, i+1), found}
 		if fields != nil {
-			s.allowOnly("clef", "measures")
+			s.allowOnly("clef", "measures", "chords")
 		}
 		part.Staves = appendStaff(part.Staves, s)
 	}
@@ -296,7 +303,7 @@ func appendStaff(staves []*Staff, o object) []*Staff {
 	if _, isString := o.fields["clef"].(string); isString && !slices.Contains(clefs, clef) {
 		o.problems.add("%s: %v", o.where, unknownClef(clef))
 	}
-	return append(staves, &Staff{Clef: clef, where: o.where, raw: raw})
+	return append(staves, &Staff{Clef: clef, where: o.where, raw: raw, rawChords: o.list("chords")})
 }
 
 // checkMeasureCounts returns the number of measures in the longest staff.
@@ -316,40 +323,27 @@ func checkMeasureCounts(staves []*Staff, found *problems) int {
 
 // readChanges applies the entries in changes to their measures.
 func readChanges(o object, measures []Measure) {
-	seen := map[int]bool{}
-	for _, raw := range o.list("changes") {
-		fields, _ := raw.(map[string]any)
-		number, ok := wholeNumber(fields["measure"])
-		if !ok || number < 1 || number > len(measures) {
-			o.problems.add("changes: 'measure' must be between 1 and %d: %s", len(measures), quote(raw))
-			continue
-		}
-		c := object{fields, fmt.Sprintf("changes, measure %d", number), o.problems}
-		c.allowOnly("measure", "key", "time", "tempo", "tempo_text",
-			"rehearsal", "repeat_start", "repeat_end", "barline")
-		if seen[number] {
-			o.problems.add("%s: listed twice; merge into one entry", c.where)
-		}
-		seen[number] = true
-
+	names := []string{"key", "time", "tempo", "tempo_text", "rehearsal", "repeat_start", "repeat_end", "barline", "line_break"}
+	eachChange(o, len(measures), names, func(c object, number int) {
 		m := &measures[number-1]
 		text := m.TempoText
 		readSettings(c, m)
 		if !c.has("tempo_text") {
 			m.TempoText = text
 		}
-		if n, isNumber := fields["rehearsal"].(json.Number); isNumber {
+		if n, isNumber := c.fields["rehearsal"].(json.Number); isNumber {
 			m.Rehearsal = n.String()
 		} else {
 			m.Rehearsal = c.text("rehearsal")
 		}
 		m.RepeatStart = c.flag("repeat_start")
 		m.RepeatEnd = c.flag("repeat_end")
+		m.LineBreak = c.flag("line_break")
 		m.Barline = c.text("barline")
 		if c.has("barline") && m.Barline != "double" && m.Barline != "final" {
-			o.problems.add("%s: barline must be 'double' or 'final'", c.where)
+			c.problems.add("%s: barline must be 'double' or 'final'", c.where)
 		}
-	}
+	})
 }
 
 // readEndings returns the endings in score order.
@@ -587,4 +581,25 @@ func (s *voiceState) check(events []Event, want Ticks, number int, where string,
 func (t Ticks) String() string {
 	s := strconv.FormatFloat(float64(t)/float64(Quarter), 'f', 3, 64)
 	return strings.TrimRight(strings.TrimRight(s, "0"), ".")
+}
+
+// eachChange reads the entries in changes, each about one of count measures,
+// and passes on the good ones.
+func eachChange(o object, count int, names []string, read func(c object, measure int)) {
+	seen := map[int]bool{}
+	for _, raw := range o.list("changes") {
+		fields, _ := raw.(map[string]any)
+		number, ok := wholeNumber(fields["measure"])
+		if !ok || number < 1 || number > count {
+			o.problems.add("changes: 'measure' must be between 1 and %d: %s", count, quote(raw))
+			continue
+		}
+		c := object{fields, fmt.Sprintf("changes, measure %d", number), o.problems}
+		c.allowOnly(append([]string{"measure"}, names...)...)
+		if seen[number] {
+			o.problems.add("%s: listed twice; merge into one entry", c.where)
+		}
+		seen[number] = true
+		read(c, number)
+	}
 }

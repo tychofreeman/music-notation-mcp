@@ -25,13 +25,12 @@ type staffCopy struct {
 // tablature often leaves out what the standard staff already says, so a copy
 // gets what it had. The same staff in a separate part also gets what is new.
 func (c *staffCopy) shows(edited *staffCopy) map[string]bool {
-	alike := c == edited || c.score > 0 && c.old.tab == edited.old.tab
 	mine, theirs := c.old.kinds(), edited.old.kinds()
 	shows := map[string]bool{}
 	for kind := range (&Event{}).kinds() {
-		shows[kind] = c == edited || mine[kind] || alike && !theirs[kind]
+		shows[kind] = c.shown(edited, mine[kind], theirs[kind])
 	}
-	shows["clef"] = shows["clef"] && alike
+	shows["clef"] = shows["clef"] && c.alike(edited)
 	return shows
 }
 
@@ -61,6 +60,18 @@ func (c *staffCopy) name() string {
 		return fmt.Sprintf("the separate part %q", c.file.root.value("name"))
 	}
 	return fmt.Sprintf("staff %d of %s", c.staff, c.part.name)
+}
+
+// shown says whether something new belongs on a copy of an edited staff, given
+// which of the two had things like it.
+func (c *staffCopy) shown(edited *staffCopy, mine, theirs bool) bool {
+	return c == edited || mine || c.alike(edited) && !theirs
+}
+
+// alike reports whether a copy is the edited staff, or the same in a separate
+// part.
+func (c *staffCopy) alike(edited *staffCopy) bool {
+	return c == edited || c.score > 0 && c.old.tab == edited.old.tab
 }
 
 // copies finds every place that shows the music of a staff. The staff itself

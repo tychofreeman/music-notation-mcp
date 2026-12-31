@@ -225,3 +225,30 @@ func TestAddAndRemoveMeasures(t *testing.T) {
 		t.Errorf("read_score gave %s", text)
 	}
 }
+
+func TestEditMarks(t *testing.T) {
+	needsMuseScore(t)
+	s, _ := connect(t)
+	cello := args{"tempo": 80, "parts": []any{args{"name": "Cello", "clef": "bass", "measures": []string{"D3:w", "E3:w", "F3:w"}, "chords": []string{"Dm", "Am7:h E7"}}},
+		"changes": []any{args{"measure": 2, "line_break": true}}}
+	if text, _, failed := call(t, s, "create_score", args{"score": cello, "path": "cello.mscz"}); failed {
+		t.Fatal(text)
+	}
+	// Without a part, or measures.
+	edit := args{"path": "cello.mscz", "output": "2.mscz", "changes": []any{args{"measure": 1, "tempo": 66, "tempo_text": "Adagio"}, args{"measure": 2, "line_break": false}}}
+	if text, _, failed := call(t, s, "edit_score", edit); failed || !strings.Contains(text, "Changed the tempo in measure 1. Changed the line breaks in measure 2.") {
+		t.Errorf("edit_score gave %q", text)
+	}
+	edit = args{"path": "2.mscz", "output": "3.mscz", "part": "Cello", "first_measure": 1, "chords": []any{nil, "", "F:h G7"}}
+	if text, _, failed := call(t, s, "edit_score", edit); failed || !strings.Contains(text, "Changed the chord symbols of Cello in measures 2, 3.") {
+		t.Errorf("edit_score gave %q", text)
+	}
+	overview, _, _ := call(t, s, "read_score", args{"path": "3.mscz"})
+	if !strings.Contains(overview, `"tempo": 66`) || !strings.Contains(overview, `"tempo_text": "Adagio"`) || strings.Contains(overview, "line_break") {
+		t.Errorf("read_score gave %s", overview)
+	}
+	text, _, _ := call(t, s, "read_score", args{"path": "3.mscz", "part": "Cello"})
+	if !strings.Contains(strings.Join(strings.Fields(text), " "), `"chords": [ "Dm", "", "F:h G7" ]`) {
+		t.Errorf("read_score gave %s", text)
+	}
+}

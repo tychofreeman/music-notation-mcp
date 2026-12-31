@@ -313,7 +313,7 @@ func TestMarkingsSurviveMuseScore(t *testing.T) {
 	}
 	var texts []string
 	for _, e := range append(back.all("words"), back.all("text")...) {
-		texts = append(texts, e.Text)
+		texts = append(texts, strings.TrimSpace(e.Text))
 	}
 	for _, want := range []string{"pizz.", "la", "Largo"} {
 		if !slices.Contains(texts, want) {

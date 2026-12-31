@@ -146,14 +146,18 @@ func (w *partWriter) measure(m int) {
 		number = m
 	}
 	w.open("measure", "number", strconv.Itoa(number))
+	if w.index == 0 && m > 0 && w.score.Measures[m-1].LineBreak {
+		w.leaf("print", "", "new-system", "yes")
+	}
 	w.leftBarline(m)
 	w.attributes(m)
 	if w.index == 0 {
-		w.tempo(info)
+		w.tempo(m)
 		if info.Rehearsal != "" {
-			w.direction(1, func() { w.leaf("rehearsal", info.Rehearsal) })
+			w.above(1, func() { w.leaf("rehearsal", info.Rehearsal) })
 		}
 	}
+	w.chords(m)
 	started := false
 	for s, staff := range w.staves {
 		for v, notes := range staff[m] {
@@ -326,18 +330,77 @@ func (w *partWriter) clef(name string, staff int) {
 	w.close()
 }
 
-func (w *partWriter) tempo(info *Measure) {
-	if info.Tempo > 0 {
-		bpm := strconv.FormatFloat(info.Tempo, 'f', -1, 64)
-		w.direction(1, func() {
+// tempo writes a tempo, its words or both as one mark. Words alone come with
+// the tempo in force, because MuseScore takes them for plain text without one.
+func (w *partWriter) tempo(m int) {
+	info := w.score.Measures[m]
+	if info.Tempo == 0 && info.TempoText == "" {
+		return
+	}
+	inForce := float64(usualTempo)
+	for _, before := range w.score.Measures[:m+1] {
+		if before.Tempo > 0 {
+			inForce = before.Tempo
+		}
+	}
+	bpm := strconv.FormatFloat(inForce, 'f', -1, 64)
+	w.above(1, func() {
+		if info.TempoText != "" && info.Tempo > 0 {
+			w.leaf("words", info.TempoText+" ", "font-weight", "bold")
+			w.close()
+			w.open("direction-type")
+		} else if info.TempoText != "" {
+			w.leaf("words", info.TempoText, "font-weight", "bold")
+		}
+		if info.Tempo > 0 {
 			w.open("metronome")
 			w.leaf("beat-unit", "quarter")
 			w.leaf("per-minute", bpm)
 			w.close()
-		}, "tempo", bpm)
+		}
+	}, "tempo", bpm)
+}
+
+// chords writes the chord symbols of a measure, before its notes. MuseScore
+// takes their names from the text.
+func (w *partWriter) chords(m int) {
+	key := 0
+	for _, info := range w.score.Measures[:m+1] {
+		if info.Key != nil {
+			key = info.Key.Fifths
+		}
 	}
-	if info.TempoText != "" {
-		w.direction(1, func() { w.leaf("words", info.TempoText, "font-weight", "bold") })
+	note := func(name string, p *Pitch) {
+		written := writtenPitch(*p, w.part.Instrument.Transpose, key)
+		w.open(name)
+		w.leaf(name+"-step", string("CDEFGAB"[written.Step]))
+		if written.Alter != 0 {
+			w.number(name+"-alter", written.Alter)
+		}
+		w.close()
+	}
+	for i, staff := range w.part.Staves {
+		for _, c := range staff.Chords[m] {
+			w.open("harmony")
+			switch {
+			case c.Root == nil:
+				w.leaf("kind", "none", "text", c.Kind)
+			case c.Kind == "":
+				note("root", c.Root)
+				w.leaf("kind", "major")
+			default:
+				note("root", c.Root)
+				w.leaf("kind", "other", "text", c.Kind)
+			}
+			if c.Bass != nil {
+				note("bass", c.Bass)
+			}
+			if c.At > 0 {
+				w.number("offset", int(c.At))
+			}
+			w.staff(i + 1)
+			w.close()
+		}
 	}
 }
 
@@ -345,6 +408,11 @@ func (w *partWriter) tempo(info *Measure) {
 // the mark changes playback.
 func (w *partWriter) direction(staff int, mark func(), sound ...string) {
 	w.open("direction")
+	w.directionBody(mark, staff, sound)
+}
+
+// directionBody writes what is inside a direction, and closes it.
+func (w *partWriter) directionBody(mark func(), staff int, sound []string) {
 	w.open("direction-type")
 	mark()
 	w.close()
@@ -378,12 +446,7 @@ func (w *partWriter) note(n *plannedNote, staff, voice int, clefWritten bool) {
 		}, "dynamics", strconv.Itoa(loudness[n.Dynamic]))
 	}
 	if n.Text != "" {
-		w.open("direction", "placement", "above")
-		w.open("direction-type")
-		w.leaf("words", n.Text)
-		w.close()
-		w.staff(staff)
-		w.close()
+		w.above(staff, func() { w.leaf("words", n.Text) })
 	}
 	if n.Hairpin != "" {
 		kind := map[string]string{"<": "crescendo", ">": "diminuendo"}[n.Hairpin]
@@ -533,6 +596,13 @@ func (w *partWriter) notations(n *plannedNote, p *plannedPitch, index int, who [
 	if n.Fermata {
 		w.leaf("fermata", "", "type", "upright")
 	}
+}
+
+// above writes a direction above the staff. MuseScore 3.6 takes one without a
+// placement to be below it.
+func (w *partWriter) above(staff int, mark func(), sound ...string) {
+	w.open("direction", "placement", "above")
+	w.directionBody(mark, staff, sound)
 }
 
 // spanNumbers hands out the numbers that tell overlapping slurs, or hairpins,

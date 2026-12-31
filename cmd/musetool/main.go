@@ -26,7 +26,8 @@ const usage = `musetool creates and edits MuseScore scores.
   musetool read SCORE --part NAME [--staff N] [--measures 5-8]
                                          write a part's measures as JSON
   musetool edit SCORE EDIT -o OUT [--force]
-                                         replace measures of a part
+                                         change a part's measures or chord symbols,
+                                         or the score's tempos and line breaks
   musetool add-measures SCORE --after N [--count N] -o OUT [--force]
                                          add empty measures to every part
   musetool remove-measures SCORE --measures 5-8 -o OUT [--force]

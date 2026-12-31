@@ -392,12 +392,5 @@ func (e *staffEdit) isShown(k *node) bool {
 // writtenTPC is MuseScore's number for the printed name of a note, given the
 // one for its sounding name.
 func writtenTPC(tpc int, t Interval) int {
-	written := tpc - 7*t[1] + 12*t[0]
-	for written > 33 {
-		written -= 12
-	}
-	for written < -1 {
-		written += 12
-	}
-	return written
+	return foldTPC(tpc - 7*t[1] + 12*t[0])
 }

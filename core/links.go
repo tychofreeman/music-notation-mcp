@@ -248,10 +248,11 @@ func (f *scoreFile) writeLinks() (*scoreFile, error) {
 // joinCopies links what the copies of a staff have in common in some measures,
 // from 0, where it isn't linked yet. It does so for each group of copies.
 func (f *scoreFile) joinCopies(groups [][]*staffCopy, measures map[int]bool) (*scoreFile, error) {
-	j := &joiner{ids: map[*node]int{}}
-	if err := f.elements(func(e scoreElement) { j.last = max(j.last, e.number("lid")) }); err != nil {
+	last, err := f.lastLink()
+	if err != nil {
 		return nil, err
 	}
+	j := &joiner{ids: map[*node]int{}, last: last}
 	for _, copies := range groups {
 		for _, c := range copies[1:] {
 			if j.kinds = linkedKinds; c.score > 0 {
@@ -276,6 +277,13 @@ func (f *scoreFile) joinCopies(groups [][]*staffCopy, measures map[int]bool) (*s
 		}
 	}
 	return f.changed(changes)
+}
+
+// lastLink returns the highest number that nameLinks gave.
+func (f *scoreFile) lastLink() (int, error) {
+	last := 0
+	err := f.elements(func(e scoreElement) { last = max(last, e.number("lid")) })
+	return last, err
 }
 
 // linkTo writes a link in MuseScore's layout. Margin starts each line.

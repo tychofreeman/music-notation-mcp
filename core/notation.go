@@ -181,7 +181,7 @@ func parseEvent(m []string, drums bool) (Event, error) {
 		NoteType: value.name, Dots: len(m[4]), Tied: m[6] != "",
 		SlurOpen: m[1] != "", SlurClose: m[8] != "",
 	}
-	ev.Length = value.length * []Ticks{4, 6, 7}[ev.Dots] / 4
+	ev.Length = dotted(value.length, ev.Dots)
 	if m[5] != "" {
 		var err error
 		if ev.Tuplet, err = parseTuplet(m[5]); err != nil {
@@ -304,3 +304,6 @@ func (e *Event) addMarking(marking string) error {
 func unknownClef(name string) error {
 	return fmt.Errorf("unknown clef %q (use %s)", name, strings.Join(clefs, ", "))
 }
+
+// dotted returns the length of a note value with up to two dots.
+func dotted(length Ticks, dots int) Ticks { return length * []Ticks{4, 6, 7}[dots] / 4 }

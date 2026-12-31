@@ -21,7 +21,7 @@ const instructions = "Creates and edits MuseScore files. To create one, write a 
 	"score_format first. create_score validates the whole score, reports every " +
 	"problem at once, and returns a picture of the result: look at it before saying the " +
 	"score is done. To change notes in an existing score, use read_score and then edit_score, which " +
-	"keep everything else in the file; never create the score again. To make it longer or shorter, use " +
+	"keep everything else in the file; never create the score again. edit_score also changes chord symbols, tempos and line breaks. To make it longer or shorter, use " +
 	"add_measures and remove_measures. Linked tablature and separate parts follow every change. " +
 	"Notes are always at sounding pitch, also " +
 	"for transposing instruments such as saxophones. A score that the user has edited in MuseScore is the " +
@@ -52,7 +52,7 @@ type exportInput struct {
 
 // New returns the MCP server with all its tools.
 func New() *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.5.0"},
+	s := mcp.NewServer(&mcp.Implementation{Name: "musetool", Version: "0.6.0"},
 		&mcp.ServerOptions{Instructions: instructions})
 	addTool(s, "score_format", true,
 		"How to write a score description: fields, note syntax, and an example. Read this before writing a score.",
@@ -72,12 +72,14 @@ func New() *mcp.Server {
 			".mid, .mp3, .wav, .musicxml or .mscz. PNG and SVG make one file per page.",
 		exportScore)
 	addTool(s, "read_score", true,
-		"Read an existing .mscz score. Without a part, lists the parts, keys and times. With a part, gives its "+
-			"measures in the notation that score_format explains, at sounding pitch, and says what the notation leaves out.",
+		"Read an existing .mscz score. Without a part, lists the parts, keys, times, tempos and line breaks. With a part, gives its "+
+			"measures in the notation that score_format explains, at sounding pitch, with the chord symbols above them, and says what the notation leaves out.",
 		readScore)
 	addTool(s, "edit_score", false,
-		"Replace whole measures of one part in an existing .mscz score, and keep everything else in the file. "+
+		"Change an existing .mscz score, and keep everything else in the file. Replaces whole measures of one part, "+
+			"the chord symbols above them, or tempos and line breaks of the whole score, in any combination. "+
 			"Read the measures with read_score first: markings that aren't in the new text are removed. "+
+			"Chord symbols stay when only the notes change. "+
 			"Writes a new file, or the score itself if output is the same path and overwrite is true. "+
 			"Reports every problem at once, and then writes nothing. Look at the result with view_score.",
 		editScore)
@@ -226,13 +228,27 @@ type readInput struct {
 }
 
 type editInput struct {
-	Path      string    `json:"path" jsonschema:"The score to edit. A bare name is looked up in the user's MuseScore scores folder."`
-	Part      string    `json:"part" jsonschema:"Name or number of the part to change."`
-	Staff     int       `json:"staff,omitempty" jsonschema:"Which staff, from 1 at the top. Only for a part with several, such as a piano."`
-	First     int       `json:"first_measure" jsonschema:"The measure that the first of the new ones replaces. Measures count from 1 and include a pickup."`
-	Measures  []*string `json:"measures" jsonschema:"The new measures, one string each, in the notation of score_format and at sounding pitch. null leaves a measure as it is."`
-	Output    string    `json:"output" jsonschema:"File to write. A bare name goes in the user's MuseScore scores folder."`
-	Overwrite bool      `json:"overwrite,omitempty" jsonschema:"Replace an existing file, such as the score itself. Only when the user asked for that."`
+	Path      string `json:"path" jsonschema:"The score to edit. A bare name is looked up in the user's MuseScore scores folder."`
+	Output    string `json:"output" jsonschema:"File to write. A bare name goes in the user's MuseScore scores folder."`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Replace an existing file, such as the score itself. Only when the user asked for that."`
+	editFields
+}
+
+// editFields is what goes on to core.
+type editFields struct {
+	Part     string       `json:"part,omitempty" jsonschema:"Name or number of the part to change. Needed for measures and chords."`
+	Staff    int          `json:"staff,omitempty" jsonschema:"Which staff, from 1 at the top. Only for a part with several, such as a piano."`
+	First    int          `json:"first_measure,omitempty" jsonschema:"The measure that the first entry of measures and of chords is for. Measures count from 1 and include a pickup."`
+	Measures []*string    `json:"measures,omitempty" jsonschema:"The new measures, one string each, in the notation of score_format and at sounding pitch. null leaves a measure as it is."`
+	Chords   []*string    `json:"chords,omitempty" jsonschema:"The new chord symbols, one string for each measure, such as 'G' or 'Am7:h D7:h', at sounding pitch. An empty string removes them, and null leaves a measure as it is."`
+	Changes  []markChange `json:"changes,omitempty" jsonschema:"Tempos and line breaks to change, for the whole score. These need no part."`
+}
+
+type markChange struct {
+	Measure   int      `json:"measure" jsonschema:"Measures count from 1 and include a pickup."`
+	Tempo     *float64 `json:"tempo,omitempty" jsonschema:"Quarter notes a minute from the start of this measure. 0 removes the number."`
+	TempoText *string  `json:"tempo_text,omitempty" jsonschema:"Words for the tempo, such as Andante. An empty string removes them."`
+	LineBreak *bool    `json:"line_break,omitempty" jsonschema:"Whether a new line of music starts after this measure."`
 }
 
 func readScore(in readInput) ([]mcp.Content, error) {
@@ -262,7 +278,7 @@ func editScore(in editInput) ([]mcp.Content, error) {
 	if err != nil {
 		return nil, err
 	}
-	edit, err := json.Marshal(core.PartText{Part: in.Part, Staff: in.Staff, First: in.First, Measures: in.Measures})
+	edit, err := json.Marshal(in.editFields)
 	if err != nil {
 		return nil, err
 	}
