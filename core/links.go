@@ -39,7 +39,7 @@ type scoreElement struct {
 func (f *scoreFile) scores() []*scoreFile {
 	all := []*scoreFile{f}
 	for _, n := range f.root.all("Score") {
-		all = append(all, &scoreFile{mscz: f.mscz, mscx: f.mscx, root: n})
+		all = append(all, &scoreFile{mscz: f.mscz, mscx: f.mscx, root: n, writtenStrings: f.writtenStrings})
 	}
 	return all
 }

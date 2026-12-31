@@ -6,7 +6,7 @@ a score you already have, or add and remove measures, keeping the rest of the
 file as it is. It works as an MCP server and as a command line tool, both on the
 same core library.
 
-Tested with MuseScore 3.2.3. MuseScore 4 is untested.
+Tested with MuseScore 3.2.3 and 3.6.2. MuseScore 4 is untested.
 
 ## Setup
 
