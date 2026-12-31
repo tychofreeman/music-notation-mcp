@@ -131,6 +131,11 @@ type scoreFile struct {
 	mscz []byte // the whole file, or nil for a plain .mscx
 	mscx []byte
 	root *node // the Score element of the .mscx
+
+	// writtenStrings says that MuseScore 3.6 made the file. It counts frets from
+	// the written pitch, so it gives the open strings of a transposing instrument
+	// as they are written. Before, they were as they sound.
+	writtenStrings bool
 }
 
 func openScore(path string) (*scoreFile, error) {
@@ -163,6 +168,7 @@ func (f *scoreFile) parse() error {
 	if version := top.attr("version"); top.name != "museScore" || !strings.HasPrefix(version, "3.") {
 		return fmt.Errorf("it isn't a MuseScore 3 file (its version is %q)", version)
 	}
+	f.writtenStrings = top.attr("version") == "3.02"
 	if f.root = top.child("Score"); f.root == nil {
 		return errors.New("there is no score in it")
 	}
@@ -235,6 +241,17 @@ type scorePart struct {
 	tuning           Tuning // of its strings, if the file gives one
 }
 
+// openStrings returns the pitches of a part's strings as the file gives them,
+// from the lowest line of the tablature up.
+func (p *scorePart) openStrings() []int {
+	var open []int
+	for _, s := range p.node.child("Instrument", "StringData").all("string") {
+		midi, _ := strconv.Atoi(strings.TrimSpace(s.text))
+		open = append(open, midi)
+	}
+	return open
+}
+
 func (f *scoreFile) parts() []*scorePart {
 	var parts []*scorePart
 	for i, n := range f.root.all("Part") {
@@ -243,9 +260,11 @@ func (f *scoreFile) parts() []*scorePart {
 			transpose: Interval{in.number("transposeDiatonic"), in.number("transposeChromatic")},
 			drums:     in.value("useDrumset") == "1"}
 		p.name = cmp.Or(in.value("longName"), n.value("trackName"), p.instrument, fmt.Sprintf("Part %d", i+1))
-		for _, open := range in.child("StringData").all("string") {
-			midi, _ := strconv.Atoi(strings.TrimSpace(open.text))
-			sharps := []int{14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19} // tonal pitch classes
+		open := p.openStrings()
+		shift := f.stringShift(p, open)
+		sharps := []int{14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19} // tonal pitch classes
+		for _, midi := range open {
+			midi += shift
 			if pitch, ok := spelledPitch(midi, sharps[max(midi, 0)%12]); ok {
 				p.tuning = append(p.tuning, pitch)
 			}
@@ -297,4 +316,40 @@ func (f *scoreFile) music(p *scorePart, staff int) (*node, error) {
 		}
 	}
 	return nil, scoreErrorf("the file has no music for %s", p.name)
+}
+
+// stringShift returns how far the strings of a part sound from the pitches that
+// the file gives for them. The frets in its tablature tell, because MuseScore
+// 3.6 can save a tuning that came from an older file as it was.
+func (f *scoreFile) stringShift(p *scorePart, open []int) int {
+	transpose := p.transpose[1]
+	if transpose == 0 {
+		return 0
+	}
+	sounding, written := 0, 0
+	var count func(n *node)
+	count = func(n *node) {
+		for _, k := range n.kids {
+			count(k)
+		}
+		line := len(open) - 1 - n.number("string")
+		if n.name != "Note" || line < 0 || line >= len(open) {
+			return
+		}
+		switch n.number("pitch") - n.number("fret") - open[line] {
+		case 0:
+			sounding++
+		case transpose:
+			written++
+		}
+	}
+	for i, staff := range p.staves {
+		if music, err := f.music(p, i+1); err == nil && isTab(staff) {
+			count(music)
+		}
+	}
+	if written > sounding || written == sounding && f.writtenStrings {
+		return transpose
+	}
+	return 0
 }

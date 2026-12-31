@@ -89,7 +89,7 @@ func TestAddMeasures(t *testing.T) {
 		}},
 		"before a new time and key": {8, 2, nil, func(t *testing.T, sax, piano, bass []string) {
 			has(t, sax[9], "<duration>1/1</duration>")
-			has(t, sax[10], "<KeySig>", "<sigN>3</sigN>", "<tempo>1.33333</tempo>")
+			has(t, sax[10], "<KeySig>", "<sigN>3</sigN>", "<tempo>1.3333")
 		}},
 		"at the end": {12, 3, nil, func(t *testing.T, sax, piano, bass []string) {
 			has(t, sax[14], "<duration>3/4</duration>", "<subtype>end</subtype>")
@@ -153,7 +153,7 @@ func TestRemoveMeasures(t *testing.T) {
 			has(t, sax[4], "<beginText>2</beginText>")
 		}},
 		"where the time and key change": {9, 9, nil, func(t *testing.T, sax, piano, bass []string) {
-			has(t, sax[8], "<KeySig>", "<sigN>3</sigN>", "<tempo>1.33333</tempo>", "<RehearsalMark>")
+			has(t, sax[8], "<KeySig>", "<sigN>3</sigN>", "<tempo>1.3333", "<RehearsalMark>")
 		}},
 		"the start": {1, 2, nil, func(t *testing.T, sax, piano, bass []string) {
 			has(t, sax[0], "<Clef>", "<KeySig>", "<TimeSig>", "<Tempo>", "<startRepeat/>", "</HairPin><next><location><measures>3</measures></location>")

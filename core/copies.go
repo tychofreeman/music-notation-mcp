@@ -90,6 +90,34 @@ func (f *scoreFile) copies(p *scorePart, staff int) ([]*staffCopy, error) {
 	return all, nil
 }
 
+// restring gives a tablature that MuseScore made from MusicXML the tuning and
+// the strings it should have.
+func (f *scoreFile) restring(p *scorePart, staff int, want *Staff) ([]change, error) {
+	music, err := f.readMusic(p, staff)
+	if err != nil {
+		return nil, err
+	}
+	return append(f.retune(p, want.Tab), music.putOnStrings(want)...), nil
+}
+
+// retune gives a part its tuning. MuseScore 3.2 takes it from the MusicXML, but
+// 3.6 puts that of its own instrument in its place.
+func (f *scoreFile) retune(p *scorePart, t Tuning) []change {
+	data := p.node.child("Instrument", "StringData")
+	if data == nil {
+		return nil
+	}
+	shift := 0
+	if f.writtenStrings {
+		shift = p.transpose[1]
+	}
+	text := "<StringData><frets>25</frets>" // as many as MuseScore gives a tuning from MusicXML
+	for _, open := range t {
+		text += fmt.Sprintf("<string>%d</string>", open.semitones()+12-shift)
+	}
+	return []change{{data.start, data.end, text + "</StringData>"}}
+}
+
 func isTab(staff *node) bool {
 	t := staff.child("StaffType")
 	return t != nil && t.attr("group") == "tablature"
@@ -251,11 +279,11 @@ func convertCopies(copies []*staffCopy, info []Measure) error {
 	var changes []change
 	for i, c := range copies {
 		if c.old.tab {
-			new, err := f.readMusic(f.parts()[i], 1)
+			onStrings, err := f.restring(f.parts()[i], 1, c.want)
 			if err != nil {
 				return err
 			}
-			changes = append(changes, new.putOnStrings(c.want)...)
+			changes = append(changes, onStrings...)
 		}
 	}
 	if f, err = f.changed(changes); err != nil {

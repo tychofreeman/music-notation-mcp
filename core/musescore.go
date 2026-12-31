@@ -292,11 +292,11 @@ func (s *Score) finish(xml string) (string, error) {
 			if staff.Tab == nil {
 				continue
 			}
-			music, err := f.readMusic(parts[i], j+1)
+			onStrings, err := f.restring(parts[i], j+1, staff)
 			if err != nil {
 				return "", err
 			}
-			changes = append(changes, music.putOnStrings(staff)...)
+			changes = append(changes, onStrings...)
 		}
 		if p.Linked {
 			main, tab := parts[i].staves[0], parts[i].staves[1]

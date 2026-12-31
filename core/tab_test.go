@@ -1,8 +1,10 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +204,97 @@ func TestCreateOnChosenStrings(t *testing.T) {
 			if m == nil || *m != want[i] {
 				t.Errorf("%s: measure %d is %s, want %s", tab, i+1, mustJSON(t, m), want[i])
 			}
+		}
+	}
+}
+
+// MuseScore 3.6 gives a part the tuning of its own instrument when it reads
+// MusicXML, whatever the file asks for.
+func TestCreateWithOwnTuning(t *testing.T) {
+	needsMuseScore(t)
+	tuning := []string{"D2", "A2", "D3", "F#3", "A3", "D4"}
+	want := []string{"[D2 A2 D3 F#3 A3 D4]:w", "D2:h E4:h", "D3:q{string=6} r:q A4:h"}
+	path := filepath.Join(t.TempDir(), "guitar.mscz")
+	for _, tab := range []string{"linked", "only"} {
+		if err := Create(onePart(fields{"name": "Guitar", "tab": tab, "tuning": tuning, "measures": want}), path, true); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{path, resave(t, path)} {
+			f, err := openScore(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fmt.Sprint(f.parts()[0].tuning); got != fmt.Sprint(tuning) {
+				t.Errorf("%s: the tuning is %s, want %v", tab, got, tuning)
+			}
+			if got := readTexts(t, file, "Guitar", 1); !slices.Equal(got, want) {
+				t.Errorf("%s: got %q, want %q", tab, got, want)
+			}
+		}
+	}
+}
+
+func readTexts(t *testing.T, path, part string, staff int) []string {
+	t.Helper()
+	read, err := ReadPart(path, part, staff, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for i, m := range read.Measures {
+		if m == nil {
+			t.Fatalf("can't read measure %d: %s", i+1, mustJSON(t, read))
+		}
+		texts = append(texts, *m)
+	}
+	return texts
+}
+
+// octaveGuitar makes the guitar of the score with parts one that is written an
+// octave above how it sounds, with its open strings given as in the file.
+func octaveGuitar(t *testing.T, above int) string {
+	t.Helper()
+	text := mscxOf(t, partsFile)
+	open := []int{40, 45, 50, 55, 59, 64}
+	from := regexp.MustCompile(`(?s)<StringData>\s*<frets>25</frets>\s*<string>40</string>.*?</StringData>`)
+	to := "<transposeDiatonic>-7</transposeDiatonic><transposeChromatic>-12</transposeChromatic><StringData><frets>25</frets>"
+	for _, s := range open {
+		to += fmt.Sprintf("<string>%d</string>", s+above)
+	}
+	if !from.MatchString(text) {
+		t.Fatal("no guitar")
+	}
+	path := filepath.Join(t.TempDir(), "octave.mscx")
+	if err := os.WriteFile(path, []byte(from.ReplaceAllString(text, to+"</StringData>")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// MuseScore 3.6 counts frets from the written pitch, so it stores the strings
+// of a transposing guitar as they are written. Before, they were as they sound.
+func TestReadTransposingTab(t *testing.T) {
+	for _, above := range []int{0, 12} {
+		path := octaveGuitar(t, above)
+		for staff := 1; staff <= 2; staff++ {
+			if got, want := readTexts(t, path, "Guitar", staff), readTexts(t, partsFile, "Guitar", staff); !slices.Equal(got, want) {
+				t.Errorf("%d above, staff %d: got %q, want %q", above, staff, got, want)
+			}
+		}
+	}
+}
+
+func TestEditTransposingTab(t *testing.T) {
+	needsMuseScore(t)
+	for _, above := range []int{0, 12} {
+		path := octaveGuitar(t, above)
+		out := filepath.Join(t.TempDir(), "out.mscx")
+		if _, err := EditPart(path, []byte(`{"part": "Guitar", "staff": 1, "first_measure": 1, "measures": ["E2:h G3:h{string=4}", "[E2 B2 E3]:w"]}`), out, false); err != nil {
+			t.Fatal(err)
+		}
+		checkCopies(t, out)
+		if got, want := readTexts(t, out, "Guitar", 1)[:2], []string{"E2:h G3:h{string=4}", "[E2 B2 E3]:w"}; !slices.Equal(got, want) {
+			t.Errorf("%d above: got %q, want %q", above, got, want)
 		}
 	}
 }
