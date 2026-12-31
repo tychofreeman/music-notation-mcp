@@ -284,3 +284,32 @@ func TestReadTempo(t *testing.T) {
 		}
 	}
 }
+
+// MuseScore 3.6 puts a tempo or rehearsal mark below the staff unless the
+// MusicXML places it.
+func TestMarksGoAboveTheStaff(t *testing.T) {
+	description := cello(fields{"tempo": 72, "tempo_text": "Andante", "changes": []any{
+		fields{"measure": 2, "rehearsal": "A", "tempo_text": "Calmo"}, fields{"measure": 3, "tempo": 90, "rehearsal": "B"}}},
+		"C3:w", "C3:w", "C3:w")
+	score, err := Parse(description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := string(score.MusicXML())
+	if all, above := strings.Count(xml, "<direction>"), strings.Count(xml, `<direction placement="above">`); all != 0 || above != 5 {
+		t.Errorf("%d marks above the staff and %d not placed, want 5 and 0:\n%s", above, all, xml)
+	}
+
+	needsMuseScore(t)
+	path := filepath.Join(t.TempDir(), "made.mscz")
+	if err := Create(description, path, false); err != nil {
+		t.Fatal(err)
+	}
+	mscx := mscxOf(t, path)
+	if tempos, letters := strings.Count(mscx, "<Tempo>"), strings.Count(mscx, "<RehearsalMark>"); tempos != 3 || letters != 2 {
+		t.Errorf("%d tempo and %d rehearsal marks, want 3 and 2", tempos, letters)
+	}
+	if strings.Contains(mscx, "<placement>below</placement>") {
+		t.Errorf("a mark is below the staff:\n%s", mscx)
+	}
+}

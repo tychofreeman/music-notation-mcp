@@ -154,7 +154,7 @@ func (w *partWriter) measure(m int) {
 	if w.index == 0 {
 		w.tempo(m)
 		if info.Rehearsal != "" {
-			w.direction(1, func() { w.leaf("rehearsal", info.Rehearsal) })
+			w.above(1, func() { w.leaf("rehearsal", info.Rehearsal) })
 		}
 	}
 	w.chords(m)
@@ -344,7 +344,7 @@ func (w *partWriter) tempo(m int) {
 		}
 	}
 	bpm := strconv.FormatFloat(inForce, 'f', -1, 64)
-	w.direction(1, func() {
+	w.above(1, func() {
 		if info.TempoText != "" && info.Tempo > 0 {
 			w.leaf("words", info.TempoText+" ", "font-weight", "bold")
 			w.close()
@@ -408,6 +408,11 @@ func (w *partWriter) chords(m int) {
 // the mark changes playback.
 func (w *partWriter) direction(staff int, mark func(), sound ...string) {
 	w.open("direction")
+	w.directionBody(mark, staff, sound)
+}
+
+// directionBody writes what is inside a direction, and closes it.
+func (w *partWriter) directionBody(mark func(), staff int, sound []string) {
 	w.open("direction-type")
 	mark()
 	w.close()
@@ -441,12 +446,7 @@ func (w *partWriter) note(n *plannedNote, staff, voice int, clefWritten bool) {
 		}, "dynamics", strconv.Itoa(loudness[n.Dynamic]))
 	}
 	if n.Text != "" {
-		w.open("direction", "placement", "above")
-		w.open("direction-type")
-		w.leaf("words", n.Text)
-		w.close()
-		w.staff(staff)
-		w.close()
+		w.above(staff, func() { w.leaf("words", n.Text) })
 	}
 	if n.Hairpin != "" {
 		kind := map[string]string{"<": "crescendo", ">": "diminuendo"}[n.Hairpin]
@@ -596,6 +596,13 @@ func (w *partWriter) notations(n *plannedNote, p *plannedPitch, index int, who [
 	if n.Fermata {
 		w.leaf("fermata", "", "type", "upright")
 	}
+}
+
+// above writes a direction above the staff. MuseScore 3.6 takes one without a
+// placement to be below it.
+func (w *partWriter) above(staff int, mark func(), sound ...string) {
+	w.open("direction", "placement", "above")
+	w.directionBody(mark, staff, sound)
 }
 
 // spanNumbers hands out the numbers that tell overlapping slurs, or hairpins,
